@@ -37,15 +37,16 @@ class TestHistoricalTrainingConfig(unittest.TestCase):
         self.assertFalse(cfg.env.stair_gait_clock)
         self.assertFalse(cfg.commands.long_stairs_forward_only)
         self.assertEqual(cfg.commands.stair_step_stand_probability, 0.)
-        self.assertIsNone(cfg.terrain.long_stairs_height_levels)
+        self.assertEqual(cfg.terrain.long_stairs_height_levels, [0.08, 0.10, 0.12])
         for key in ('stair_step','stair_step_overdue','stair_gait_force','stair_gait_height',
                     'stair_gait_velocity','stair_gait_pair_deficit','foot_vertical_force','com_foot_center'):
             self.assertEqual(getattr(cfg.rewards.scales, key), 0., key)
 
-    def test_generated_default_terrain_equals_historical_generator(self):
+    def test_fixed_height_mode_equals_historical_generator(self):
         source = subprocess.check_output(['git','show',REV+':legged_gym/legged_gym/utils/terrain.py'], cwd=ROOT, text=True)
         scope = {}; exec(compile(source, '<historical-terrain>', 'exec'), scope)
         old_cfg = MiniChRoughCfg().terrain; new_cfg = MiniChRoughCfg().terrain
+        new_cfg.long_stairs_height_levels = None
         for cfg in (old_cfg,new_cfg): cfg.mesh_type='heightfield'; cfg.border_size=0.
         np.random.seed(17); old = scope['Terrain'](old_cfg,20)
         np.random.seed(17); new = Terrain(new_cfg,20)

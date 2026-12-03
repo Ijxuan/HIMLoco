@@ -31,8 +31,8 @@ POLICY_SPECS = (
 #     ("latest", "Oct23_19-43-17_smoke_minich", 500),
 # )
 STAIR_START_X_M = 0.5
-STAIR_HEIGHT_M = 0.15
-STAIR_DEPTH_M = 0.20
+STAIR_HEIGHT_M = 0.08
+STAIR_DEPTH_M = 0.15  # 每级台阶沿前进方向的水平深度，单位：米；0.20 为 20 厘米，改为 0.30 即 30 厘米。
 STAIR_COUNT = 20
 ENV_SPACING_M = 1.0
 INITIAL_BASE_HEIGHT_M = flat.INITIAL_BASE_HEIGHT_M

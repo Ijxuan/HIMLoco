@@ -20,7 +20,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
         long_stairs_fraction = 0.15  # 3 of the default 20 curriculum columns.
         long_stairs_start_level = 2  # Zero-based; rows 0 and 1 remain flat.
         long_stairs_height = 0.08  # Fixed height when height_levels is None.
-        long_stairs_height_levels = None  # 历史固定 8 cm；关闭后加的高度课程。
+        long_stairs_height_levels = [0.08, 0.10, 0.12]  # 等级 2、3、4 起的单级高度（米）。
         long_stairs_depth = 1.20
         long_stairs_count = 2
         long_stairs_approach = 1.20  # Spawn-center to first riser; independent of tread depth.

@@ -105,6 +105,7 @@ class LeggedRobot(BaseTask):
         if self.cfg.domain_rand.delay:
             for i in range(self.cfg.control.decimation):
                 self.delayed_actions[:, i] = self.last_actions + (self.actions - self.last_actions) * (i >= delay_steps)
+        self._begin_terrain_progress_step()
         # step physics and render each frame
         self.render()
         foot_force_cost = getattr(self, "foot_vertical_force", None)
@@ -141,6 +142,7 @@ class LeggedRobot(BaseTask):
         self._foot_force_contact_fresh = False
         self.gym.refresh_rigid_body_state_tensor(self.sim)
 
+        self._accumulate_terrain_progress()
         self.episode_length_buf += 1
         self.common_step_counter += 1
 
@@ -211,7 +213,8 @@ class LeggedRobot(BaseTask):
     def check_termination(self):
         """ Check if environments need to be reset
         """
-        self.reset_buf = torch.any(torch.norm(self.contact_forces[:, self.termination_contact_indices, :], dim=-1) > 1., dim=1)
+        self.terrain_failure_buf[:] = torch.any(torch.norm(self.contact_forces[:, self.termination_contact_indices, :], dim=-1) > 1., dim=1)
+        self.reset_buf = self.terrain_failure_buf.clone()
         self.time_out_buf = self.episode_length_buf > self.max_episode_length # no terminal reward for time-outs
         self.reset_buf |= self.time_out_buf
 
@@ -242,6 +245,7 @@ class LeggedRobot(BaseTask):
         # reset robot states
         self._reset_dofs(env_ids)
         self._reset_root_states(env_ids)
+        self._reset_terrain_progress(env_ids)
 
         # The previous episode's terrain reference must not select a stair stop.
         if hasattr(self, "orientation_reference_initialized"):
@@ -910,6 +914,28 @@ class LeggedRobot(BaseTask):
         self.long_stair_hold[:] = torch.where(valid, self.long_stair_hold + self.dt, torch.zeros_like(self.long_stair_hold))
         self.long_stair_success |= self.long_stair_hold >= cfg.long_stairs_success_hold_s
 
+    def _reset_terrain_progress(self, env_ids):
+        """Start a fresh episode at the actual randomized spawn position."""
+        self.terrain_start_xy[env_ids] = self.root_states[env_ids, :2]
+        self.terrain_previous_xy[env_ids] = self.root_states[env_ids, :2]
+        self.terrain_command_distance[env_ids] = 0.
+        self.terrain_command_progress[env_ids] = 0.
+        self.terrain_failure_buf[env_ids] = False
+
+    def _begin_terrain_progress_step(self):
+        """Capture the applied command before physics or command resampling."""
+        command = torch.zeros_like(self.root_states[:, :3])
+        command[:, :2] = self.commands[:, :2]
+        self.terrain_step_command[:] = quat_apply_yaw(self.base_quat, command)[:, :2]
+
+    def _accumulate_terrain_progress(self):
+        speed = self.terrain_step_command.norm(dim=1)
+        direction = self.terrain_step_command / speed.clamp(min=1e-6).unsqueeze(1)
+        delta = self.root_states[:, :2] - self.terrain_previous_xy
+        self.terrain_command_distance += speed * self.dt
+        self.terrain_command_progress += (delta * direction).sum(dim=1)
+        self.terrain_previous_xy[:] = self.root_states[:, :2]
+
     def _update_terrain_curriculum(self, env_ids):
         """ Implements the game-inspired curriculum.
 
@@ -920,29 +946,23 @@ class LeggedRobot(BaseTask):
         if not self.init_done:
             # don't change on initial reset
             return
-        distance = torch.norm(self.root_states[env_ids, :2] - self.env_origins[env_ids, :2], dim=1)
-        # robots that walked far enough progress to harder terains
-        move_up = distance > self.terrain.env_length / 2
-        # robots that walked less than half of their required distance go to simpler terrains
-        move_down = (distance < torch.norm(self.commands[env_ids, :2], dim=1)*self.max_episode_length_s*0.5) * ~move_up
-
-        # In-place turning neither advances nor demotes the terrain level after a timeout.
-        # A non-timeout termination is treated as a fall and demotes the terrain level.
-        in_place_turn = (
-            (torch.norm(self.commands[env_ids, :2], dim=1) < 0.1)
-            & (torch.abs(self.commands[env_ids, 2]) >= 0.2)
-        )
-        fell = ~self.time_out_buf[env_ids]
-        move_up = torch.where(in_place_turn, torch.zeros_like(move_up), move_up)
-        move_down = torch.where(in_place_turn, fell, move_down)
+        distance = torch.norm(self.root_states[env_ids, :2] - self.terrain_start_xy[env_ids], dim=1)
+        # A contact failure wins even if it coincides with the timeout step.
+        fell = self.terrain_failure_buf[env_ids] | ~self.time_out_buf[env_ids]
+        demand = self.terrain_command_distance[env_ids]
+        translating = demand > 1e-6
+        move_up = (distance > self.terrain.env_length / 2) & translating & ~fell
+        # Integrate progress along the command actually executed on each step.
+        # Reversals count as commanded travel, and stand/turn intervals add no demand.
+        move_down = fell | (translating & (self.terrain_command_progress[env_ids] < 0.5 * demand) & ~move_up)
 
         if hasattr(self, "long_stair_success"):
             special = self.long_stair_mask[env_ids] & (self.terrain_levels[env_ids] >= self.cfg.terrain.long_stairs_start_level)
             success = self.long_stair_success[env_ids] & ~fell
             move_up = torch.where(special, success, move_up)
-            # Failure to climb under a translating command demotes; standing and
-            # turning timeouts hold the level, while falls always demote.
-            failed = fell | ((torch.norm(self.commands[env_ids, :2], dim=1) >= .1) & ~success)
+            # Use episode-wide translation demand, not the last sampled command.
+            # Pure stand/turn timeouts hold; failures always demote.
+            failed = fell | (translating & ~success)
             move_down = torch.where(special, failed, move_down)
         self.terrain_levels[env_ids] += 1 * move_up - 1 * move_down
         # Robots that solve the last level are sent to a random one
@@ -1019,6 +1039,12 @@ class LeggedRobot(BaseTask):
         self.dof_pos = self.dof_state.view(self.num_envs, self.num_dof, 2)[..., 0]
         self.dof_vel = self.dof_state.view(self.num_envs, self.num_dof, 2)[..., 1]
         self.base_quat = self.root_states[:, 3:7]
+        self.terrain_start_xy = self.root_states[:, :2].clone()
+        self.terrain_previous_xy = self.terrain_start_xy.clone()
+        self.terrain_step_command = torch.zeros(self.num_envs, 2, device=self.device)
+        self.terrain_command_distance = torch.zeros(self.num_envs, device=self.device)
+        self.terrain_command_progress = torch.zeros(self.num_envs, device=self.device)
+        self.terrain_failure_buf = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self.feet_pos = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)[:, self.feet_indices, 0:3]
         self.feet_vel = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)[:, self.feet_indices, 7:10]
 

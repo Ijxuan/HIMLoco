@@ -27,6 +27,11 @@ class TestObservationHistoryReset(unittest.TestCase):
         robot.root_states = torch.zeros(3, 13)
         robot.root_states[:, 6] = 1.
         robot.base_quat = robot.root_states[:, 3:7]
+        robot.terrain_start_xy = torch.zeros(3, 2)
+        robot.terrain_previous_xy = torch.zeros(3, 2)
+        robot.terrain_command_distance = torch.zeros(3)
+        robot.terrain_command_progress = torch.zeros(3)
+        robot.terrain_failure_buf = torch.zeros(3, dtype=torch.bool)
         robot.gravity_vec = torch.tensor([[0., 0., -1.]]).repeat(3, 1)
         robot.base_lin_vel = torch.full((3, 3), 99.)
         robot.base_ang_vel = torch.full((3, 3), 99.)

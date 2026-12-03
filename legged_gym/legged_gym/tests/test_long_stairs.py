@@ -23,10 +23,23 @@ class TestLongStairs(unittest.TestCase):
         self.assertTrue(np.all(h[64:]==32))
         np.testing.assert_array_equal(h[1:40],h[79:40:-1])
 
+    def test_default_course_riser_heights(self):
+        cfg = MiniChRoughCfg().terrain
+        cfg.mesh_type = 'heightfield'
+        cfg.border_size = 0.
+        terrain = Terrain(cfg, 20)
+        # Centre line of the final dedicated column, from spawn towards +X.
+        for level, rise_cm in enumerate([0, 0, 8, 10, 12, 12, 12, 12, 12, 12]):
+            centre = level * terrain.length_per_env_pixels + terrain.length_per_env_pixels // 2
+            y = (cfg.num_cols - 1) * terrain.width_per_env_pixels + terrain.width_per_env_pixels // 2
+            profile = terrain.height_field_raw[centre:centre + 25, y]
+            rise = round(rise_cm / (100 * cfg.vertical_scale))
+            np.testing.assert_array_equal(profile, [0] * 12 + [rise] * 12 + [2 * rise])
+
     def test_columns_and_levels(self):
         cfg=types.SimpleNamespace(**{k:getattr(MiniChRoughCfg.terrain,k) for k in dir(MiniChRoughCfg.terrain) if not k.startswith('_')})
         cfg.mesh_type='heightfield';cfg.border_size=0.
-        # Explicitly exercise the retained short-tread course, not the legacy default.
+        # Explicitly exercise the retained short-tread course, with 20 cm treads.
         cfg.long_stairs_height_levels=[.08,.10,.12,.15,.18];cfg.long_stairs_depth=.20
         t=Terrain(cfg,20)
         self.assertEqual(t.long_stair_columns,3)
@@ -98,6 +111,10 @@ class TestLongStairs(unittest.TestCase):
         r.commands=torch.tensor([[.5,0.,0.]]*3);r.max_episode_length_s=20
         r.time_out_buf=torch.ones(3,dtype=torch.bool);r.max_terrain_level=10
         r.terrain_origins=torch.zeros(10,1,3)
+        r.terrain_start_xy=torch.zeros(3,2)
+        r.terrain_command_distance=torch.full((3,),10.)
+        r.terrain_command_progress=torch.full((3,),5.)
+        r.terrain_failure_buf=torch.zeros(3,dtype=torch.bool)
         r.long_stair_success[1]=True
         r._update_terrain_curriculum(torch.arange(3))
         self.assertEqual(r.terrain_levels.tolist(),[1,3,3])
