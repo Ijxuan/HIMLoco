@@ -33,7 +33,6 @@ import os
 from collections import deque
 import statistics
 
-from torch.utils.tensorboard import SummaryWriter
 import torch
 
 from rsl_rl.algorithms import PPO, HIMPPO
@@ -42,6 +41,7 @@ from rsl_rl.env import VecEnv
 from rsl_rl.utils.gait_metrics import summarize_gait_episode_metrics
 from rsl_rl.utils.log_tags import episode_scalar_tag, diagnostic_scalar_tag
 from rsl_rl.utils.console_log import compact_training_log
+from rsl_rl.utils.tensorboard_writer import RollingScalarWriter
 
 
 class HIMOnPolicyRunner:
@@ -91,7 +91,7 @@ class HIMOnPolicyRunner:
     def learn(self, num_learning_iterations, init_at_random_ep_len=False):
         # initialize writer
         if self.log_dir is not None and self.writer is None:
-            self.writer = SummaryWriter(log_dir=self.log_dir, flush_secs=10)
+            self.writer = RollingScalarWriter(self.log_dir)
         if init_at_random_ep_len:
             self.env.episode_length_buf = torch.randint_like(self.env.episode_length_buf, high=int(self.env.max_episode_length))
         obs = self.env.get_observations()
@@ -154,6 +154,7 @@ class HIMOnPolicyRunner:
             learn_time = stop - start
             if self.log_dir is not None:
                 self.log(locals())
+                self.writer.flush()
             if it % self.save_interval == 0:
                 self.save(os.path.join(self.log_dir, 'model_{}.pt'.format(it)))
             ep_infos.clear()
