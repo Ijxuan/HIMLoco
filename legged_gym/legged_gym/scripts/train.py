@@ -32,6 +32,9 @@ import numpy as np
 import os
 import inspect
 import json
+import hashlib
+import subprocess
+import sys
 from pathlib import Path
 from datetime import datetime
 
@@ -42,6 +45,29 @@ import torch
 
 
 POLICY_EXPORT_INTERVAL = 1000
+
+
+def training_git_state(project_root):
+    """Read HEAD and file counts from the training checkout in one status call."""
+    try:
+        output = subprocess.run(
+            ['git', '-C', str(project_root), 'status', '--porcelain=v2', '-z',
+             '--branch', '--no-renames', '--untracked-files=all'],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return {'commit': None, 'branch': None, 'tracked_changed_count': None,
+                'untracked_file_count': None, 'error': str(exc)}
+    records = output.split(b'\0')
+    headers = dict(record[2:].split(b' ', 1) for record in records if record.startswith(b'# '))
+    commit = headers[b'branch.oid'].decode('ascii')
+    branch = os.fsdecode(headers[b'branch.head'])
+    return {
+        'commit': None if commit == '(initial)' else commit,
+        'branch': None if branch == '(detached)' else branch,
+        'tracked_changed_count': sum(r.startswith((b'1 ', b'u ')) for r in records),
+        'untracked_file_count': sum(r.startswith(b'? ') for r in records),
+    }
 
 
 def save_reward_weights(env, ppo_runner, task):
@@ -55,6 +81,8 @@ def save_reward_weights(env, ppo_runner, task):
     snapshot = {
         'recorded_at': datetime.now().astimezone().isoformat(),
         'task': task,
+        'git': training_git_state(Path(__file__).resolve().parents[3]),
+        'argv': sys.argv[:],
         'start_learning_iteration': ppo_runner.current_learning_iteration,
         'sources': {
             'training_entry': str(Path(__file__).resolve()),
@@ -75,10 +103,15 @@ def save_reward_weights(env, ppo_runner, task):
             'active_scales_after_dt': 'Actual multipliers used by compute_reward.',
         },
     }
+    snapshot['source_sha256'] = {
+        name: hashlib.sha256(Path(source).read_bytes()).hexdigest()
+        for name, source in snapshot['sources'].items()
+    }
     with path.open('x', encoding='utf-8') as stream:
         json.dump(snapshot, stream, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
         stream.write('\n')
     print(f'奖励权重已保存：{path}', flush=True)
+    print('训练代码版本：' + json.dumps(snapshot['git'], ensure_ascii=False), flush=True)
 
 
 def print_training_code_status(env, ppo_runner, stage):

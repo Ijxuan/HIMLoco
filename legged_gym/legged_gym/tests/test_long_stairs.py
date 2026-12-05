@@ -111,10 +111,6 @@ class TestLongStairs(unittest.TestCase):
         r.commands=torch.tensor([[.5,0.,0.]]*3);r.max_episode_length_s=20
         r.time_out_buf=torch.ones(3,dtype=torch.bool);r.max_terrain_level=10
         r.terrain_origins=torch.zeros(10,1,3)
-        r.terrain_start_xy=torch.zeros(3,2)
-        r.terrain_command_distance=torch.full((3,),10.)
-        r.terrain_command_progress=torch.full((3,),5.)
-        r.terrain_failure_buf=torch.zeros(3,dtype=torch.bool)
         r.long_stair_success[1]=True
         r._update_terrain_curriculum(torch.arange(3))
         self.assertEqual(r.terrain_levels.tolist(),[1,3,3])
