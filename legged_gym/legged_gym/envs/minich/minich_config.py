@@ -103,7 +103,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
             stair_gait_velocity = 0.0
             stair_gait_pair_deficit = 0.0
             foot_clearance = 0
-            action_rate = -0.01
+            action_rate = -0.012
             smoothness = -0.01
             feet_air_time = 0.0
             turn_lift_frequency = 0.25  # 历史配置启用原地转向抬脚奖励。
