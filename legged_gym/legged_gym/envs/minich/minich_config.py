@@ -84,9 +84,9 @@ class MiniChRoughCfg(LeggedRobotCfg):
             tracking_lin_vel = 1.0
             tracking_ang_vel = 1.0
             lin_vel_z = -1.5
-            ang_vel_xy = -0.15
+            ang_vel_xy = -0.08
             orientation = -1.2  # Terrain-relative angular cost; retune after training.
-            dof_acc = -5.0e-7
+            dof_acc = -3.5e-7
             joint_power = -2e-5
             foot_vertical_force = 0.0  # 历史无此项，关闭后加的足端力惩罚。
             base_height = -16.0
@@ -104,7 +104,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
             stair_gait_pair_deficit = 0.0
             foot_clearance = 0
             action_rate = -0.012
-            smoothness = -0.025
+            smoothness = -0.013
             feet_air_time = 0.0
             turn_lift_frequency = 0.25  # 历史配置启用原地转向抬脚奖励。
             turn_air_time_overdue = -1.0
