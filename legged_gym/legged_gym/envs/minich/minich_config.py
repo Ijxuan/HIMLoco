@@ -200,6 +200,11 @@ class MiniChRoughCfg(LeggedRobotCfg):
         orientation_max_tilt_deg = 35.0      # Reference cap, not a termination gate.
 
         base_height_target = 0.26
+        base_height_corner_relax = True
+        base_height_corner_half_length = 0.4   # [m], fore-aft/lateral half-window length ([0, L] vs [-L, 0]).
+        base_height_corner_half_width = 0.2    # [m], orthogonal strip half-width.
+        base_height_corner_min_weight = 0.2    # Minimum multiplier at sharp step entry/exit transitions.
+        base_height_corner_slope_scale = 0.25  # Characteristic slope jump s0 in exp(-(delta_s / s0)^2).
         hip_pos_deadband_deg = 3.0  # Relative to each hip's default standing angle.
         # Turn lifts: >=1 cm sole clearance, >=0.5 Hz per foot in a 4 s window.
         turn_lift_min_clearance = 0.01

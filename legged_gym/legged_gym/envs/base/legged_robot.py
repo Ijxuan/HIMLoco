@@ -1064,6 +1064,8 @@ class LeggedRobot(BaseTask):
         self.measured_heights = self._get_heights()
         if getattr(self.cfg.rewards, "terrain_relative_orientation", False):
             self._init_orientation_reference()
+        if getattr(self.cfg.rewards, "base_height_corner_relax", False):
+            self._init_base_height_corner_reference()
         if getattr(self.cfg.env, "stair_gait_clock", False):
             if not hasattr(self, "orientation_target_normal") or self.cfg.sim.physx.contact_collection == 0:
                 raise ValueError("stair_gait requires terrain orientation and contact collection")
@@ -1761,10 +1763,64 @@ class LeggedRobot(BaseTask):
         #Penalize high power
         return torch.sum(torch.abs(self.dof_vel) * torch.abs(self.torques), dim=1)
 
+    def _init_base_height_corner_reference(self):
+        """Precompute 2D half-window slope-difference weights for step-corner height relaxation."""
+        cfg = self.cfg.rewards
+        if not self.cfg.terrain.measure_heights:
+            raise ValueError("Corner-relaxed base_height requires measure_heights=True")
+        length = cfg.base_height_corner_half_length
+        width = cfg.base_height_corner_half_width
+        min_weight = cfg.base_height_corner_min_weight
+        slope_scale = cfg.base_height_corner_slope_scale
+        values = [length, width, min_weight, slope_scale]
+        if (not all(math.isfinite(v) for v in values)
+                or min(length, width) <= 0
+                or slope_scale <= 0
+                or not 0.0 <= min_weight <= 1.0):
+            raise ValueError("Invalid base_height corner relaxation settings")
+        xy_all = self.height_points[0, :, :2]
+        fore_aft = (xy_all[:, 0].abs() <= length + 1e-6) & (xy_all[:, 1].abs() <= width + 1e-6)
+        lateral = (xy_all[:, 1].abs() <= length + 1e-6) & (xy_all[:, 0].abs() <= width + 1e-6)
+        self.base_height_corner_indices = (fore_aft | lateral).nonzero(as_tuple=False).flatten()
+        xy = xy_all[self.base_height_corner_indices]
+
+        def half_slope_row(mask, axis):
+            pts = xy[mask]
+            design = torch.cat((pts, torch.ones_like(pts[:, :1])), dim=1)
+            if len(pts) < 3 or torch.linalg.matrix_rank(design).item() < 3:
+                raise ValueError("Base-height corner window needs non-collinear half-window samples")
+            pinv = torch.linalg.solve(design.T @ design, design.T)
+            row = torch.zeros(len(xy), dtype=xy.dtype, device=xy.device)
+            row[mask] = pinv[axis]
+            return row
+
+        diff_rows = []
+        for axis in (0, 1):
+            other = 1 - axis
+            in_strip = (xy[:, axis].abs() <= length + 1e-6) & (xy[:, other].abs() <= width + 1e-6)
+            pos_mask = in_strip & (xy[:, axis] >= -1e-6)
+            neg_mask = in_strip & (xy[:, axis] <= 1e-6)
+            diff_rows.append(half_slope_row(pos_mask, axis) - half_slope_row(neg_mask, axis))
+        self.base_height_corner_fit = torch.stack(diff_rows, dim=0)
+
+    def _get_base_height_corner_weight(self):
+        """Stateless per-env stiffness multiplier in [min_weight, 1] across terrain slope breaks."""
+        cfg = self.cfg.rewards
+        heights = self.measured_heights[:, self.base_height_corner_indices]
+        heights = heights - heights.mean(dim=1, keepdim=True)
+        slope_jump = (heights @ self.base_height_corner_fit.T).norm(dim=1)
+        decay = torch.exp(-torch.square(slope_jump / cfg.base_height_corner_slope_scale))
+        return cfg.base_height_corner_min_weight + (1.0 - cfg.base_height_corner_min_weight) * decay
+
     def _reward_base_height(self):
         # Penalize base height away from target
         base_height = self._get_base_heights()
-        return torch.square(base_height - self.cfg.rewards.base_height_target)
+        cost = torch.square(base_height - self.cfg.rewards.base_height_target)
+        if getattr(self.cfg.rewards, "base_height_corner_relax", False):
+            if not hasattr(self, "base_height_corner_fit"):
+                raise RuntimeError("base_height_corner_relax enabled without initialized corner operator")
+            cost = cost * self._get_base_height_corner_weight()
+        return cost
     
     def _sample_step_heights(self, xy):
         """Unsmoothed privileged heights; grid resolution limits edge accuracy."""
