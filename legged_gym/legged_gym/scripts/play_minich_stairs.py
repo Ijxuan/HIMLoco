@@ -20,19 +20,24 @@ from legged_gym.utils import get_args, task_registry
 
 # Same selection as the flat viewer. Each network controls one robot only.
 
-POLICY_SPECS = (
-    ("manual_1", -1, -1),
-    ("manual_2", -1, -1),
-    ("latest", -2, -1),
-)
+# POLICY_SPECS = (
+#     ("manual_1", -1, -1),
+#     ("manual_2", -1, -1),
+#     ("latest", -1, -1),
+# )
 # POLICY_SPECS = (
 #     ("manual_1", "Oct23_19-43-17_smoke_minich", 500),#最右
 #     ("manual_2", "Oct23_19-43-17_smoke_minich", 500),
 #     ("latest", "Oct23_19-43-17_smoke_minich", 500),
-# )
+# )#8cm历史最佳
+POLICY_SPECS = (
+    ("manual_1", "Dec04_14-33-11_smoke_minich", 2000),#最右
+    ("manual_2", "Dec04_14-33-11_smoke_minich", 2000),
+    ("latest", "Dec04_14-33-11_smoke_minich", 2000),
+)
 STAIR_START_X_M = 0.5
-STAIR_HEIGHT_M = 0.08
-STAIR_DEPTH_M = 0.15  # 每级台阶沿前进方向的水平深度，单位：米；0.20 为 20 厘米，改为 0.30 即 30 厘米。
+STAIR_HEIGHT_M = 0.12
+STAIR_DEPTH_M = 0.20  # 每级台阶沿前进方向的水平深度，单位：米；0.20 为 20 厘米，改为 0.30 即 30 厘米。
 STAIR_COUNT = 20
 ENV_SPACING_M = 1.0
 INITIAL_BASE_HEIGHT_M = flat.INITIAL_BASE_HEIGHT_M
