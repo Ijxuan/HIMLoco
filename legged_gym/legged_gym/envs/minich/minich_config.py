@@ -83,15 +83,15 @@ class MiniChRoughCfg(LeggedRobotCfg):
         class scales(LeggedRobotCfg.rewards.scales):
             tracking_lin_vel = 1.0
             tracking_ang_vel = 1.0
-            lin_vel_z = -2.0
-            ang_vel_xy = -0.05
+            lin_vel_z = -1.5
+            ang_vel_xy = -0.08
             orientation = -1.2  # Terrain-relative angular cost; retune after training.
-            dof_acc = -2.5e-07
-            joint_power = -1.5e-4
+            dof_acc = -3.5e-7
+            joint_power = -2e-5
             foot_vertical_force = 0.0  # 历史无此项，关闭后加的足端力惩罚。
-            base_height = -30.0
+            base_height = -16.0
             com_foot_center = 0.0  # 历史无此项，关闭后加的质心居中惩罚。
-            step_retraction = 0.08  # 历史后摆：全部环境满足命令门槛时生效。
+            step_retraction = 0.06  # 历史后摆：全部环境满足命令门槛时生效。
             step_retraction_stall = 0.0  # Unified signed event score replaces process penalties.
             step_clearance = 0  # Bounded per-foot deficit; initial training weight.
             swing_peak_height = 0.10  # 历史抬脚：仅前 20% 步态训练组。
@@ -103,19 +103,19 @@ class MiniChRoughCfg(LeggedRobotCfg):
             stair_gait_velocity = 0.0
             stair_gait_pair_deficit = 0.0
             foot_clearance = 0
-            action_rate = -0.01
-            smoothness = -0.01
+            action_rate = -0.012
+            smoothness = -0.013
             feet_air_time = 0.0
             turn_lift_frequency = 0.25  # 历史配置启用原地转向抬脚奖励。
             turn_air_time_overdue = -1.0
             collision = 0.0
             termination = 0.0
-            torques = -1.4e-4  # 当时训练记录确认；历史评估源码中的 0 不作为训练值。
-            dof_vel = -2.0e-4
+            torques = -2e-4  # 当时训练记录确认；历史评估源码中的 0 不作为训练值。
+            dof_vel = 0.0
             dof_pos_limits = 0.0
             dof_vel_limits = 0.0
             torque_limits = 0.0
-            raibert_heuristic = -8.0
+            raibert_heuristic = -7.0
             hip_mirror = -1.0
             hip_pos_penalty = -1.0
 
