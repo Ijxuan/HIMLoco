@@ -1700,14 +1700,16 @@ class LeggedRobot(BaseTask):
         if not self.cfg.terrain.measure_heights:
             raise ValueError("Terrain-relative orientation requires measure_heights=True")
         length, width = cfg.orientation_window_half_length, cfg.orientation_window_half_width
-        values = [length, width, cfg.orientation_filter_tau,
+        rear_length = getattr(cfg, "orientation_window_rear_length", length)
+        values = [length, rear_length, width, cfg.orientation_filter_tau,
                   cfg.orientation_deadband_deg, cfg.orientation_max_tilt_deg]
-        if (not all(math.isfinite(v) for v in values) or min(length, width) <= 0
+        if (not all(math.isfinite(v) for v in values) or min(length, rear_length, width) <= 0
                 or cfg.orientation_filter_tau < 0
                 or not 0 <= cfg.orientation_deadband_deg < cfg.orientation_max_tilt_deg < 90):
             raise ValueError("Invalid terrain-relative orientation settings")
         xy = self.height_points[0, :, :2]
-        mask = (xy[:, 0].abs() <= length + 1e-6) & (xy[:, 1].abs() <= width + 1e-6)
+        mask = ((xy[:, 0] >= -rear_length - 1e-6) & (xy[:, 0] <= length + 1e-6)
+                & (xy[:, 1].abs() <= width + 1e-6))
         self.orientation_height_indices = mask.nonzero(as_tuple=False).flatten()
         xy = xy[mask]
         design = torch.cat((xy, torch.ones_like(xy[:, :1])), dim=1)

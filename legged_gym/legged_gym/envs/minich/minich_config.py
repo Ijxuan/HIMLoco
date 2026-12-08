@@ -193,10 +193,11 @@ class MiniChRoughCfg(LeggedRobotCfg):
         foot_vertical_force_flat_angle_deg = 5.0
         foot_vertical_force_stair_angle_deg = 10.0
         foot_vertical_force_min_forward_speed = 0.1  # m/s; stand/backward/sideways excluded
-        orientation_window_half_length = 0.4  # 0.8 m fore/aft fitting window.
+        orientation_window_half_length = 0.4  # Forward reach and longitudinal Gaussian scale (m).
+        orientation_window_rear_length = 0.2  # Rearward reach from the base (m).
         orientation_window_half_width = 0.2   # 0.4 m lateral fitting window.
         orientation_deadband_deg = 5.0
-        orientation_filter_tau = 0.15        # World-frame normal low-pass, seconds.
+        orientation_filter_tau = 0.08        # World-frame normal low-pass, seconds.
         orientation_max_tilt_deg = 35.0      # Reference cap, not a termination gate.
 
         base_height_target = 0.26

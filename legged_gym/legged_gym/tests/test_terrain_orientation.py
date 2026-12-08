@@ -14,7 +14,8 @@ class TestTerrainOrientation(unittest.TestCase):
         r.cfg = types.SimpleNamespace(rewards=types.SimpleNamespace(**{
             k: getattr(MiniChRoughCfg.rewards, k) for k in (
                 'terrain_relative_orientation', 'orientation_window_half_length',
-                'orientation_window_half_width', 'orientation_deadband_deg',
+                'orientation_window_rear_length', 'orientation_window_half_width',
+                'orientation_deadband_deg',
                 'orientation_filter_tau', 'orientation_max_tilt_deg')}),
             terrain=types.SimpleNamespace(measure_heights=True))
         r.num_envs, r.device, r.dt = 1, 'cpu', .02
@@ -25,6 +26,13 @@ class TestTerrainOrientation(unittest.TestCase):
         r.measured_heights = torch.zeros(1,x.numel())
         r._init_orientation_reference()
         return r
+
+    def test_forward_window_and_filter_time_constant(self):
+        r = self.robot()
+        xy = r.height_points[0, r.orientation_height_indices, :2]
+        torch.testing.assert_close(xy[:, 0].unique(), torch.arange(-2, 5) * .1)
+        torch.testing.assert_close(xy[:, 1].unique(), torch.arange(-2, 3) * .1)
+        self.assertEqual(r.cfg.rewards.orientation_filter_tau, .08)
 
     def test_plane_slope_height_offset_and_yaw(self):
         for yaw in (0.,.7,math.pi/2):
