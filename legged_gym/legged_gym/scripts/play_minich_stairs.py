@@ -31,9 +31,9 @@ from legged_gym.utils import get_args, task_registry
 #     ("latest", "Oct23_19-43-17_smoke_minich", 500),
 # )#8cm历史最佳
 POLICY_SPECS = (
-    ("manual_1", "Dec04_14-33-11_smoke_minich", 2000),#最右
-    ("manual_2", "Dec04_14-33-11_smoke_minich", 2000),
-    ("latest", "Dec04_14-33-11_smoke_minich", 2000),
+    ("manual_1", "Dec08_11-09-57_smoke_minich", -1),#最右
+    ("manual_2", "Dec08_11-09-57_smoke_minich", -1),
+    ("latest", "Dec08_11-09-57_smoke_minich", -1),
 )
 STAIR_START_X_M = 0.5
 STAIR_HEIGHT_M = 0.12
@@ -47,7 +47,7 @@ CALF_KD = 0.8
 STAIR_GAIT_FREQUENCY_HZ = 2.0  # 仅回放覆盖；先按训练时的约定加载模型。
 # 前进目标速度：平均值 ± 波动幅度；默认范围 0.4～0.6 m/s。
 # 平均值是波形中心/完整周期均值，不含前后站立阶段。
-FORWARD_SPEED_MEAN_M_S = 1.0
+FORWARD_SPEED_MEAN_M_S = 0.6
 FORWARD_SPEED_AMPLITUDE_M_S = 0.0  # 半幅；设为 0 可恢复恒速。
 FORWARD_SPEED_RATE_M_S2 = 0.4  # 线性上升/下降斜率的绝对值。
 FORWARD_SPEED_WAVEFORM = "linear"  # 当前支持 linear（三角波）；后续可扩展 sine。
