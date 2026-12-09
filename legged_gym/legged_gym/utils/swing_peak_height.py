@@ -18,6 +18,9 @@ def peak_height_score(height, lower=0.025, upper=0.18, target=0.10):
 class SwingPeakHeight:
     def __init__(self, num_envs, num_feet, device, cfg, dt):
         self.cfg, self.dt = cfg, dt
+        self.reference_period = getattr(cfg, "swing_peak_height_reference_period", 0.0)
+        if not math.isfinite(self.reference_period) or self.reference_period < 0:
+            raise ValueError('Invalid swing_peak_height_reference_period')
         for name in ('min', 'target', 'max', 'min_air_time', 'timeout', 'stance_time', 'landing_time'):
             value = getattr(cfg, 'swing_peak_height_' + name)
             if not math.isfinite(value) or value <= 0:
@@ -30,6 +33,7 @@ class SwingPeakHeight:
         self.active = torch.zeros(shape, dtype=torch.bool, device=device)
         self.armed = torch.zeros_like(self.active)
         self.stance = torch.zeros(shape, device=device)
+        self.time_since_event = torch.full_like(self.stance, self.reference_period)
         self.landing = torch.zeros_like(self.stance)
         self.elapsed = torch.zeros_like(self.stance)
         self.peak = torch.zeros_like(self.stance)
@@ -44,6 +48,7 @@ class SwingPeakHeight:
                        'positive_sum', 'negative_sum', 'enabled_seconds')}
 
     def reset(self, ids):
+        self.time_since_event[ids] = self.reference_period
         self.stats["cancelled"][ids] += self.active[ids]
         for value in (self.active, self.armed, self.stance, self.landing, self.elapsed,
                       self.peak, self.command_direction, self.event, self.event_peak,
@@ -63,6 +68,8 @@ class SwingPeakHeight:
         self.stance.masked_fill_(cancel, 0.); self.landing.masked_fill_(cancel, 0.)
         self.elapsed.masked_fill_(cancel, 0.); self.peak.masked_fill_(cancel, 0.)
         valid = valid & ~cancel
+        if self.reference_period > 0:
+            self.time_since_event.add_(valid * self.dt).clamp_(max=self.reference_period)
         idle = ~self.active
         self.stance[:] = torch.where(idle & support & valid, self.stance + self.dt, 0.)
         self.armed |= idle & (self.stance + 1e-7 >= c.swing_peak_height_stance_time)
@@ -85,6 +92,10 @@ class SwingPeakHeight:
         air_duration = self.elapsed - self.landing
         score = torch.where(air_duration + 1e-7 < c.swing_peak_height_min_air_time, score.clamp_max(0.), score)
         score = torch.where(timeout, -torch.ones_like(score), score)
+        if self.reference_period > 0:
+            period_scale = (self.time_since_event / self.reference_period).clamp(0.0, 1.0)
+            score = torch.where(score > 0, score * period_scale, score)
+            self.time_since_event.masked_fill_(self.event, 0.)
         # Environment multiplies by dt; coefficient is a per-foot/per-swing budget.
         self.score[:] = (score * self.event).sum(-1) / self.dt
         self.stats['count'] += self.event

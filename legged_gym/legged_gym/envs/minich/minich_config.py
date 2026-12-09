@@ -84,14 +84,14 @@ class MiniChRoughCfg(LeggedRobotCfg):
             tracking_lin_vel = 1.0
             tracking_ang_vel = 1.0
             lin_vel_z = -2.0
-            ang_vel_xy = -0.05
+            ang_vel_xy = -0.06
             orientation = -1.2  # Terrain-relative angular cost; retune after training.
             dof_acc = -2.5e-7
-            joint_power = -6e-5
-            foot_vertical_force = 0.0  # 历史无此项，关闭后加的足端力惩罚。
+            joint_power = -2e-5
+            foot_vertical_force = -1e-4
             base_height = -30.0
             com_foot_center = 0.0  # 历史无此项，关闭后加的质心居中惩罚。
-            step_retraction = 0.08  # 历史后摆：全部环境满足命令门槛时生效。
+            step_retraction = 0.10  # 历史后摆：全部环境满足命令门槛时生效。
             step_retraction_stall = 0.0  # Unified signed event score replaces process penalties.
             step_clearance = 0  # Bounded per-foot deficit; initial training weight.
             swing_peak_height = 0.10  # 历史抬脚：仅前 20% 步态训练组。
@@ -103,19 +103,19 @@ class MiniChRoughCfg(LeggedRobotCfg):
             stair_gait_velocity = 0.0
             stair_gait_pair_deficit = 0.0
             foot_clearance = 0
-            action_rate = -0.012
-            smoothness = -0.01
+            action_rate = -0.010
+            smoothness = -0.011
             feet_air_time = 0.0
             turn_lift_frequency = 0.25  # 历史配置启用原地转向抬脚奖励。
             turn_air_time_overdue = -1.0
             collision = 0.0
             termination = 0.0
-            torques = -1.5e-4  # 方案3-安全版：减轻静力矩惩罚，配合 joint_power=-6e-5。
+            torques = -2e-4
             dof_vel = 0.0
             dof_pos_limits = 0.0
             dof_vel_limits = 0.0
             torque_limits = 0.0
-            raibert_heuristic = -8.0
+            raibert_heuristic = -10.0
             hip_mirror = -1.0
             hip_pos_penalty = -1.0
 
@@ -180,28 +180,29 @@ class MiniChRoughCfg(LeggedRobotCfg):
         swing_peak_height_min = 0.025
         swing_peak_height_target = 0.05
         swing_peak_height_max = 0.08  # 历史净空：2.5 cm / 5 cm / 8 cm。
-        swing_peak_height_min_air_time = 0.08
+        swing_peak_height_min_air_time = 0.12
+        swing_peak_height_reference_period = 0.40
         swing_peak_height_timeout = 0.50
-        swing_peak_height_stance_time = 0.06
+        swing_peak_height_stance_time = 0.10
         swing_peak_height_landing_time = 0.04
 
         terrain_relative_orientation = True
         # World-Z foot force, sampled each 5 ms while the policy remains at 20 ms.
         # Positive target uphill angle: <=5 deg flat, >=10 deg stairs, blend between.
-        foot_vertical_force_flat_threshold = 130.0  # N per foot
-        foot_vertical_force_stair_threshold = 160.0  # N per foot
+        foot_vertical_force_flat_threshold = 115.0  # N per foot
+        foot_vertical_force_stair_threshold = 145.0  # N per foot
         foot_vertical_force_flat_angle_deg = 5.0
         foot_vertical_force_stair_angle_deg = 10.0
         foot_vertical_force_min_forward_speed = 0.1  # m/s; stand/backward/sideways excluded
         orientation_window_half_length = 0.4  # Forward reach and longitudinal Gaussian scale (m).
-        orientation_window_rear_length = 0.2  # Rearward reach from the base (m).
+        orientation_window_rear_length = 0.20  # Rearward reach from the base (m).
         orientation_window_half_width = 0.2   # 0.4 m lateral fitting window.
-        orientation_deadband_deg = 5.0
-        orientation_filter_tau = 0.08        # World-frame normal low-pass, seconds.
+        orientation_deadband_deg = 2.0
+        orientation_filter_tau = 0.12        # World-frame normal low-pass, seconds.
         orientation_max_tilt_deg = 35.0      # Reference cap, not a termination gate.
 
         base_height_target = 0.26
-        base_height_corner_relax = True
+        base_height_corner_relax = False
         base_height_corner_half_length = 0.4   # [m], fore-aft/lateral half-window length ([0, L] vs [-L, 0]).
         base_height_corner_half_width = 0.2    # [m], orthogonal strip half-width.
         base_height_corner_min_weight = 0.2    # Minimum multiplier at sharp step entry/exit transitions.

@@ -39,7 +39,7 @@ class TestHistoricalRewardScope(unittest.TestCase):
             for _ in range(n):
                 with self.assertRaises(StopIteration):
                     r.post_physics_step()
-        update(4)
+        update(5)  # 0.10 s of stable support arms the swing reward.
         r.contact_forces.zero_(); r.rigid_body_states[:,:,2] = .07
         update(2)
         r.rigid_body_states[:,:,0] = -torch.sign(r.commands[:,0,None])*.01

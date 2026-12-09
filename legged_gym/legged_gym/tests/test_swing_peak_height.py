@@ -1,5 +1,6 @@
 import isaacgym
 import unittest
+from types import SimpleNamespace
 import torch
 from legged_gym.envs.minich.minich_config import MiniChRoughCfg
 from legged_gym.utils.swing_peak_height import SwingPeakHeight, peak_height_score
@@ -8,7 +9,14 @@ import test_command_stages
 
 class TestPeakHeight(unittest.TestCase):
     def setUp(self):
-        self.r = SwingPeakHeight(2,4,'cpu',MiniChRoughCfg.rewards,.02)
+        # Legacy fixtures use 0.20 s cycles and omit the optional period.
+        self.cfg = SimpleNamespace(**{
+            key: value for key, value in vars(MiniChRoughCfg.rewards).items()
+            if key.startswith('swing_peak_height_') and key != 'swing_peak_height_reference_period'
+        })
+        self.cfg.swing_peak_height_stance_time = .06
+        self.cfg.swing_peak_height_min_air_time = .08
+        self.r = SwingPeakHeight(2, 4, 'cpu', self.cfg, .02)
         self.h = torch.zeros(2,4)
         self.contact = torch.ones(2,4,dtype=torch.bool)
         self.cmd = torch.tensor([[.3,0.,0.],[-.3,0.,0.]])
@@ -26,6 +34,56 @@ class TestPeakHeight(unittest.TestCase):
         credit=self.step(5)
         self.contact.fill_(True);credit+=self.step(2)
         return credit
+
+    def set_period(self, period):
+        self.cfg.swing_peak_height_reference_period = period
+        self.r = SwingPeakHeight(2, 4, 'cpu', self.cfg, .02)
+
+    def test_zero_reference_period_preserves_repeated_credit(self):
+        self.set_period(0.)
+        for _ in range(3):
+            torch.testing.assert_close(self.swing(.05), torch.tensor([4., 0.]))
+
+    def test_positive_reward_rate_bounded_at_short_period(self):
+        for extra_stance_steps, cycles in [(0, 4), (10, 2)]:
+            self.set_period(.40)
+            torch.testing.assert_close(self.swing(.05), torch.tensor([4., 0.]))
+            total = torch.zeros(2)
+            for _ in range(cycles):
+                self.step(extra_stance_steps)
+                total += self.swing(.05)
+            # Both schedules cover 0.80 s, with four feet at the target.
+            torch.testing.assert_close(total / .80, torch.tensor([10., 0.]))
+
+    def test_negative_scores_and_timeouts_keep_full_penalty(self):
+        self.cfg.swing_peak_height_timeout = .16
+        self.set_period(.40)
+        self.swing(.05)
+        torch.testing.assert_close(self.swing(.0125), torch.tensor([-1., 0.]))
+        self.step(3)
+        self.contact.zero_()
+        torch.testing.assert_close(self.step(8), torch.tensor([-4., 0.]))
+        self.assertTrue(self.r.timed_out[0].all())
+
+    def test_reset_restores_first_event_budget_only_for_reset_env(self):
+        self.set_period(.40)
+        self.enabled.fill_(True)
+        self.swing(.05)
+        self.r.reset(torch.tensor([0]))
+        torch.testing.assert_close(self.swing(.05), torch.tensor([4., 2.]))
+
+    def test_cancelled_time_cannot_refill_budget(self):
+        self.set_period(.40)
+        self.swing(.05)
+        self.enabled.zero_()
+        self.step(20)
+        self.enabled[0] = True
+        torch.testing.assert_close(self.swing(.05), torch.tensor([2., 0.]))
+
+    def test_invalid_reference_period(self):
+        for period in (-.01, float('nan'), float('inf')):
+            with self.assertRaisesRegex(ValueError, 'swing_peak_height_reference_period'):
+                self.set_period(period)
 
     def test_curve_sign_peak_continuity(self):
         h=torch.tensor([0.,.0125,.025,.0625,.10,.14,.18,.22,.26])

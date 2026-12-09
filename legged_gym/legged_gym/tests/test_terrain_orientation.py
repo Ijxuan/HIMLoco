@@ -32,7 +32,8 @@ class TestTerrainOrientation(unittest.TestCase):
         xy = r.height_points[0, r.orientation_height_indices, :2]
         torch.testing.assert_close(xy[:, 0].unique(), torch.arange(-2, 5) * .1)
         torch.testing.assert_close(xy[:, 1].unique(), torch.arange(-2, 3) * .1)
-        self.assertEqual(r.cfg.rewards.orientation_filter_tau, .08)
+        self.assertEqual(r.cfg.rewards.orientation_window_rear_length, .20)
+        self.assertEqual(r.cfg.rewards.orientation_filter_tau, .12)
 
     def test_plane_slope_height_offset_and_yaw(self):
         for yaw in (0.,.7,math.pi/2):
@@ -47,7 +48,7 @@ class TestTerrainOrientation(unittest.TestCase):
 
     def test_flat_deadband_yaw_and_inversion(self):
         r=self.robot();r._update_orientation_reference()
-        for pitch,expected in [(0.,0.),(4.,0.),(5.,0.),(10.,math.radians(5)**2),(180.,math.radians(175)**2)]:
+        for pitch,expected in [(0.,0.),(1.,0.),(2.,0.),(10.,math.radians(8)**2),(180.,math.radians(178)**2)]:
             r.base_quat=quat_from_euler_xyz(torch.zeros(1),torch.tensor([math.radians(pitch)]),torch.tensor([1.]))
             self.assertAlmostEqual(r._reward_orientation().item(),expected,places=5)
 
