@@ -89,7 +89,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
             dof_acc = -2.5e-7
             joint_power = -2e-5
             foot_vertical_force = -1e-4
-            base_height = -30.0
+            base_height = -35.0
             com_foot_center = 0.0  # 历史无此项，关闭后加的质心居中惩罚。
             step_retraction = 0.10  # 历史后摆：全部环境满足命令门槛时生效。
             step_retraction_stall = 0.0  # Unified signed event score replaces process penalties.
@@ -180,17 +180,17 @@ class MiniChRoughCfg(LeggedRobotCfg):
         swing_peak_height_min = 0.025
         swing_peak_height_target = 0.05
         swing_peak_height_max = 0.08  # 历史净空：2.5 cm / 5 cm / 8 cm。
-        swing_peak_height_min_air_time = 0.12
+        swing_peak_height_min_air_time = 0.08
         swing_peak_height_reference_period = 0.40
         swing_peak_height_timeout = 0.50
-        swing_peak_height_stance_time = 0.10
+        swing_peak_height_stance_time = 0.06
         swing_peak_height_landing_time = 0.04
 
         terrain_relative_orientation = True
         # World-Z foot force, sampled each 5 ms while the policy remains at 20 ms.
         # Positive target uphill angle: <=5 deg flat, >=10 deg stairs, blend between.
-        foot_vertical_force_flat_threshold = 115.0  # N per foot
-        foot_vertical_force_stair_threshold = 145.0  # N per foot
+        foot_vertical_force_flat_threshold = 120.0  # N per foot
+        foot_vertical_force_stair_threshold = 135.0  # N per foot
         foot_vertical_force_flat_angle_deg = 5.0
         foot_vertical_force_stair_angle_deg = 10.0
         foot_vertical_force_min_forward_speed = 0.1  # m/s; stand/backward/sideways excluded
@@ -201,7 +201,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
         orientation_filter_tau = 0.12        # World-frame normal low-pass, seconds.
         orientation_max_tilt_deg = 35.0      # Reference cap, not a termination gate.
 
-        base_height_target = 0.26
+        base_height_target = 0.28
         base_height_corner_relax = False
         base_height_corner_half_length = 0.4   # [m], fore-aft/lateral half-window length ([0, L] vs [-L, 0]).
         base_height_corner_half_width = 0.2    # [m], orthogonal strip half-width.
