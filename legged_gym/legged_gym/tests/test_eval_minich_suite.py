@@ -56,10 +56,10 @@ class SuiteTests(unittest.TestCase):
         self.assertFalse(evidence.red_lines(old))
         entry = ledger.split('#### `[待训练]`')[1].split('\n---')[0]
         self.assertEqual(len(evidence.red_lines(entry)),4)
-        rows = [dict(g=g,p=p,v=v,stand_cm=26,stand_deg=3,yaw6=11,lane_exit_s=np.nan,
+        rows = [dict(g=g,p=p,v=v,stand_cm=27,stand_deg=3,yaw6=11,lane_exit_s=np.nan,
                      **dict.fromkeys(['fz95','fx95','wx','wy'],1 if p=='latest' else 2))
                 for g in ('s8','s12') for p in ('latest','dec') for v in (.4,1.)]
-        scalars = {'Episode/rew_swing_peak_height':.16,'others/terrain_level_long_stairs':3.6}
+        scalars = {'Episode/rew_swing_peak_height':.20,'others/terrain_level_long_stairs':5.0}
         result = evidence.verdicts(entry,rows,scalars)
         self.assertEqual([r[2] for r in result],['PASS','FAIL','FAIL']+['PASS']*5)
 

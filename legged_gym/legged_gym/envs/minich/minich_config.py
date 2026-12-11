@@ -16,6 +16,8 @@ class MiniChRoughCfg(LeggedRobotCfg):
         episode_length_s = 20
 
     class terrain(LeggedRobotCfg.terrain):
+        horizontal_scale = 0.05  # Exact grid for 15 cm (3 cells), 20 cm (4), 30 cm (6).
+        stairs_step_widths = (0.15, 0.15, 0.20, 0.20, 0.30)
         long_stairs_enabled = True
         long_stairs_fraction = 0.15  # 3 of the default 20 curriculum columns.
         long_stairs_start_level = 2  # Zero-based; rows 0 and 1 remain flat.
@@ -89,7 +91,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
             dof_acc = -2.5e-7
             joint_power = -2e-5
             foot_vertical_force = -1e-4
-            base_height = -35.0
+            base_height = -30.0
             com_foot_center = 0.0  # 历史无此项，关闭后加的质心居中惩罚。
             step_retraction = 0.10  # 历史后摆：全部环境满足命令门槛时生效。
             step_retraction_stall = 0.0  # Unified signed event score replaces process penalties.
@@ -163,6 +165,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
         step_retraction_timeout = 0.40
         step_retraction_min_forward_speed = 0.10
         step_retraction_max_yaw_rate = 0.05
+        step_retraction_max_slope_deg = 10.0
         step_retraction_stance_confirm_time = 0.06
         step_retraction_swing_confirm_time = 0.04
         step_retraction_landing_confirm_time = 0.04
@@ -179,7 +182,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
 
         swing_peak_height_min = 0.025
         swing_peak_height_target = 0.05
-        swing_peak_height_max = 0.08  # 历史净空：2.5 cm / 5 cm / 8 cm。
+        swing_peak_height_max = 0.14  # 放宽上界至 14 cm，避免惩罚 12 cm 跨阶抬腿。
         swing_peak_height_min_air_time = 0.08
         swing_peak_height_reference_period = 0.40
         swing_peak_height_timeout = 0.50
@@ -188,7 +191,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
 
         terrain_relative_orientation = True
         # World-Z foot force, sampled each 5 ms while the policy remains at 20 ms.
-        # Positive target uphill angle: <=5 deg flat, >=10 deg stairs, blend between.
+        # Absolute target forward slope angle: <=5 deg flat, >=10 deg stairs, blend between.
         foot_vertical_force_flat_threshold = 120.0  # N per foot
         foot_vertical_force_stair_threshold = 135.0  # N per foot
         foot_vertical_force_flat_angle_deg = 5.0
@@ -201,7 +204,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
         orientation_filter_tau = 0.12        # World-frame normal low-pass, seconds.
         orientation_max_tilt_deg = 35.0      # Reference cap, not a termination gate.
 
-        base_height_target = 0.28
+        base_height_target = 0.265
         base_height_corner_relax = False
         base_height_corner_half_length = 0.4   # [m], fore-aft/lateral half-window length ([0, L] vs [-L, 0]).
         base_height_corner_half_width = 0.2    # [m], orthogonal strip half-width.
@@ -229,6 +232,8 @@ class MiniChRoughCfg(LeggedRobotCfg):
         raibert_contact_force_threshold = 1.0
         raibert_vx_command_threshold = 0.05
         raibert_yaw_command_threshold = 0.05
+        raibert_stair_slope_deg = 10.0
+        raibert_stair_x_deadband = 0.05
 
     class domain_rand(LeggedRobotCfg.domain_rand):
         # Keep the reference project's robot-level randomization defaults.

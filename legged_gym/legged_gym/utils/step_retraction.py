@@ -20,6 +20,9 @@ class StepRetraction:
             raise ValueError('Invalid retraction timing')
         if not cfg.step_retraction_distance < cfg.step_retraction_target_distance < cfg.step_retraction_max_distance:
             raise ValueError("Retraction maximum must exceed minimum")
+        self.max_slope_deg = getattr(cfg, 'step_retraction_max_slope_deg', None)
+        if self.max_slope_deg is not None and (not math.isfinite(self.max_slope_deg) or not 0.0 <= self.max_slope_deg < 90.0):
+            raise ValueError('Invalid step_retraction_max_slope_deg')
         shape = (num_envs, num_feet)
         self.stage = torch.zeros(shape, dtype=torch.long, device=device)
         self.armed = torch.zeros(shape, dtype=torch.bool, device=device)

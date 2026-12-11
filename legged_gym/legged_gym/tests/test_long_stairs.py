@@ -6,7 +6,9 @@ import numpy as np
 import torch
 from legged_gym.envs.minich.minich_config import MiniChRoughCfg
 from legged_gym.envs.base.legged_robot import LeggedRobot
-from legged_gym.utils.terrain import Terrain, long_tread_stairs, long_stair_height
+from legged_gym.utils.terrain import (
+    Terrain, compact_heightfield_to_trimesh, exact_pyramid_stairs_terrain, long_tread_stairs, long_stair_height,
+)
 from isaacgym import terrain_utils
 
 
@@ -29,12 +31,14 @@ class TestLongStairs(unittest.TestCase):
         cfg.border_size = 0.
         terrain = Terrain(cfg, 20)
         # Centre line of the final dedicated column, from spawn towards +X.
+        approach = int(round(cfg.long_stairs_approach / cfg.horizontal_scale))
+        depth = int(round(cfg.long_stairs_depth / cfg.horizontal_scale))
         for level, rise_cm in enumerate([0, 0, 8, 10, 12, 12, 12, 12, 12, 12]):
             centre = level * terrain.length_per_env_pixels + terrain.length_per_env_pixels // 2
             y = (cfg.num_cols - 1) * terrain.width_per_env_pixels + terrain.width_per_env_pixels // 2
-            profile = terrain.height_field_raw[centre:centre + 25, y]
+            profile = terrain.height_field_raw[centre:centre + approach + depth + 1, y]
             rise = round(rise_cm / (100 * cfg.vertical_scale))
-            np.testing.assert_array_equal(profile, [0] * 12 + [rise] * 12 + [2 * rise])
+            np.testing.assert_array_equal(profile, [0] * approach + [rise] * depth + [2 * rise])
 
     def test_columns_and_levels(self):
         cfg=types.SimpleNamespace(**{k:getattr(MiniChRoughCfg.terrain,k) for k in dir(MiniChRoughCfg.terrain) if not k.startswith('_')})
@@ -43,14 +47,20 @@ class TestLongStairs(unittest.TestCase):
         cfg.long_stairs_height_levels=[.08,.10,.12,.15,.18];cfg.long_stairs_depth=.20
         t=Terrain(cfg,20)
         self.assertEqual(t.long_stair_columns,3)
+        rows = t.length_per_env_pixels
+        cols = t.width_per_env_pixels
+        centre_row = rows // 2
+        centre_col = cols // 2
+        approach = int(round(cfg.long_stairs_approach / cfg.horizontal_scale))
+        depth = int(round(cfg.long_stairs_depth / cfg.horizontal_scale))
         for j in range(17,20):
             for i in range(cfg.num_rows):
-                tile=t.height_field_raw[i*80:(i+1)*80,j*80:(j+1)*80]
+                tile=t.height_field_raw[i*rows:(i+1)*rows,j*cols:(j+1)*cols]
                 rise = int(round(long_stair_height(cfg, i) / cfg.vertical_scale))
                 self.assertEqual(tile.max(), 2 * rise)
-                self.assertEqual(tile[51,40], 0)
-                np.testing.assert_array_equal(tile[52:54,40], [rise, rise])
-                self.assertTrue(np.all(tile[54:,40] == 2 * rise))
+                self.assertEqual(tile[centre_row + approach - 1, centre_col], 0)
+                np.testing.assert_array_equal(tile[centre_row + approach:centre_row + approach + depth, centre_col], [rise] * depth)
+                self.assertTrue(np.all(tile[centre_row + approach + depth:, centre_col] == 2 * rise))
                 self.assertEqual(t.env_origins[i,j,2],0)
         r = LeggedRobot.__new__(LeggedRobot)
         r.cfg = types.SimpleNamespace(terrain=cfg)
@@ -114,5 +124,66 @@ class TestLongStairs(unittest.TestCase):
         r.long_stair_success[1]=True
         r._update_terrain_curriculum(torch.arange(3))
         self.assertEqual(r.terrain_levels.tolist(),[1,3,3])
+
+    def test_narrow_pyramid_stairs_exact_widths(self):
+        cfg = MiniChRoughCfg().terrain
+        cfg.mesh_type = 'heightfield'
+        cfg.border_size = 0.
+        t = Terrain(cfg, 20)
+        rows = t.length_per_env_pixels
+        cols = t.width_per_env_pixels
+        centre_col = cols // 2
+        expected_widths = (0.15, 0.15, 0.20, 0.20, 0.30)
+        row = 4
+        step_h = 0.05 + 0.18 * (row / cfg.num_rows)
+        rise = int(round(step_h / cfg.vertical_scale))
+        for sign, base_col in ((-1, 6), (1, 11)):
+            for offset, width_m in enumerate(expected_widths):
+                w = int(round(width_m / cfg.horizontal_scale))
+                col = base_col + offset
+                profile = t.height_field_raw[row * rows:(row + 1) * rows, col * cols + centre_col]
+                self.assertEqual(profile[w - 1], 0)
+                np.testing.assert_array_equal(profile[w:2 * w], [sign * rise] * w)
+                np.testing.assert_array_equal(profile[2 * w:3 * w], [2 * sign * rise] * w)
+        bad = terrain_utils.SubTerrain(width=80, length=80, horizontal_scale=0.1, vertical_scale=0.005)
+        with self.assertRaises(ValueError):
+            exact_pyramid_stairs_terrain(bad, 0.15, 0.10, platform_size=3.0)
+
+    def test_compact_heightfield_to_trimesh_preserves_geometry_and_compacts(self):
+        h, v = 0.05, 0.005
+        # Combine flat border + 0.15 m pyramid stairs + long_tread_stairs + smooth slope.
+        tile_s = terrain_utils.SubTerrain(width=80, length=80, horizontal_scale=h, vertical_scale=v)
+        exact_pyramid_stairs_terrain(tile_s, 0.15, 0.12, platform_size=1.0)
+        tile_l = terrain_utils.SubTerrain(width=80, length=80, horizontal_scale=h, vertical_scale=v)
+        long_tread_stairs(tile_l, 0.12, 0.60, 2, approach=0.60)
+        tile_r = terrain_utils.SubTerrain(width=80, length=80, horizontal_scale=h, vertical_scale=v)
+        terrain_utils.pyramid_sloped_terrain(tile_r, slope=0.25, platform_size=1.0)
+
+        hf = np.zeros((100, 260), dtype=np.int16)
+        hf[10:90, 10:90] = tile_s.height_field_raw
+        hf[10:90, 90:170] = tile_l.height_field_raw
+        hf[10:90, 170:250] = tile_r.height_field_raw
+
+        verts, tris = compact_heightfield_to_trimesh(hf, h, v, slope_threshold=0.75)
+        raw_tris = 2 * (hf.shape[0] - 1) * (hf.shape[1] - 1)
+        self.assertLess(len(tris), raw_tris // 2)
+        self.assertTrue(np.all(tris < len(verts)))
+        self.assertEqual(len(np.unique(tris)), len(verts))
+
+        p0, p1, p2 = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+        cross = np.cross(p1 - p0, p2 - p0)
+        area3d = 0.5 * np.linalg.norm(cross, axis=1)
+        self.assertTrue(np.all(area3d > 1e-8))
+        # Upward (+Z) projected XY area matches the exact grid domain area.
+        up_area = 0.5 * cross[cross[:, 2] > 0, 2].sum()
+        expected_area = (hf.shape[0] - 1) * (hf.shape[1] - 1) * h * h
+        self.assertAlmostEqual(float(up_area), expected_area, places=2)
+        # Flat merged triangles share identical Z and upward (+Z) normal.
+        same_z = (p0[:, 2] == p1[:, 2]) & (p0[:, 2] == p2[:, 2])
+        self.assertTrue(np.all(cross[same_z, 2] > 0))
+        # Spot-check sampled surface elevation at flat border and pyramid stair center.
+        max_z = hf.max() * v
+        self.assertTrue(np.any(np.isclose(p0[same_z, 2], max_z)))
+        self.assertTrue(np.any(np.isclose(p0[same_z, 2], 0.0)))
 
 if __name__=='__main__':unittest.main()

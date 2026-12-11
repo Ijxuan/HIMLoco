@@ -35,7 +35,7 @@ class FootVerticalForce:
         forward_normal = normal[:, 0] * yaw.cos() + normal[:, 1] * yaw.sin()
         self.target_uphill_deg.copy_(torch.atan2(-forward_normal, normal[:, 2])
                                      * (180. / math.pi))
-        alpha = ((self.target_uphill_deg - self.flat_angle)
+        alpha = ((self.target_uphill_deg.abs() - self.flat_angle)
                  / (self.stair_angle - self.flat_angle)).clamp(0., 1.)
         self.threshold.copy_(self.flat + (self.stairs - self.flat) * alpha)
         self.active.copy_(commands[:, 0] >= self.min_speed)

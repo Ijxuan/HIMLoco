@@ -223,6 +223,55 @@ class TestRaibertTouchdownReward(unittest.TestCase):
             robot.contact_forces[:, robot.raibert_foot_indices, 2] = 2.
             self.assertAlmostEqual(robot._reward_raibert_heuristic().item(), .02**2, places=6)
 
+    def test_pitch_and_roll_do_not_bias_horizontal_raibert_error(self):
+        from isaacgym.torch_utils import quat_mul, quat_rotate
+        robot = self.make_robot()
+        robot.commands[0, 0] = 0.4
+        target = robot._get_raibert_desired_foot_xy()[0]
+        xyz = torch.cat((target, torch.full((4, 1), -0.26)), dim=1)
+        for roll_deg, pitch_deg, yaw_rad in ((0.0, 30.0, 0.0), (10.0, 25.0, 1.0)):
+            r, p, y = math.radians(roll_deg), math.radians(pitch_deg), yaw_rad
+            q_roll = torch.tensor([[math.sin(r / 2), 0.0, 0.0, math.cos(r / 2)]])
+            q_pitch = torch.tensor([[0.0, math.sin(p / 2), 0.0, math.cos(p / 2)]])
+            q_yaw = torch.tensor([[0.0, 0.0, math.sin(y / 2), math.cos(y / 2)]])
+            quat = quat_mul(q_yaw, quat_mul(q_pitch, q_roll))
+            robot.root_states[0, :3] = torch.tensor([1.0, 2.0, 0.3])
+            robot.root_states[0, 3:7] = quat[0]
+            robot.feet_pos[:, robot.raibert_foot_order, :] = (
+                quat_rotate(q_yaw.repeat(4, 1), xyz) + robot.root_states[0, :3]
+            )
+            robot.raibert_air_steps[:] = 2
+            robot.raibert_contact_initialized[:] = True
+            robot.contact_forces[:, robot.raibert_foot_indices, 2] = 2.0
+            self.assertAlmostEqual(robot._reward_raibert_heuristic().item(), 0.0, places=6)
+
+    def test_stair_slope_applies_x_deadband_only_keeping_full_y_weight(self):
+        robot = self.make_robot()
+        robot.commands[0, 0] = 0.4
+        robot.cfg.rewards.raibert_stair_slope_deg = 10.0
+        robot.cfg.rewards.raibert_stair_x_deadband = 0.05
+        target = robot._get_raibert_desired_foot_xy()[0]
+
+        def eval_case(slope_deg, dx, dy):
+            rad = math.radians(slope_deg)
+            robot.orientation_target_normal = torch.tensor([[-math.sin(rad), 0.0, math.cos(rad)]])
+            pos = target.clone()
+            pos[0, 0] += dx
+            pos[0, 1] += dy
+            self.set_feet_body_positions(robot, pos.tolist())
+            robot.raibert_air_steps[:] = 2
+            robot.raibert_contact_initialized[:] = True
+            robot.contact_forces[:, robot.raibert_foot_indices, 2] = 2.0
+            return robot._reward_raibert_heuristic().item()
+
+        for flat_deg in (0.0, 9.5):
+            self.assertAlmostEqual(eval_case(flat_deg, 0.04, 0.03), 0.04**2 + 0.03**2, places=6)
+        for stair_deg in (12.0, -12.0):
+            self.assertAlmostEqual(eval_case(stair_deg, 0.04, 0.03), 0.03**2, places=6)
+            self.assertAlmostEqual(eval_case(stair_deg, -0.04, 0.03), 0.03**2, places=6)
+            self.assertAlmostEqual(eval_case(stair_deg, 0.08, 0.03), 0.03**2 + 0.03**2, places=6)
+            self.assertAlmostEqual(eval_case(stair_deg, -0.08, 0.03), 0.03**2 + 0.03**2, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()

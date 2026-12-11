@@ -156,6 +156,12 @@ class TestPeakHeight(unittest.TestCase):
         self.contact.fill_(True)
         torch.testing.assert_close(self.step(2),torch.tensor([1.,0.]))
 
+    def test_12cm_lift_positive_under_current_config(self):
+        self.assertGreaterEqual(self.cfg.swing_peak_height_max, 0.14)
+        total = self.swing(0.12)
+        self.assertGreater(total[0].item(), 0.0)
+        self.assertEqual(total[1].item(), 0.0)
+
 
 class TestGaitSampling(unittest.TestCase):
     def robot(self):

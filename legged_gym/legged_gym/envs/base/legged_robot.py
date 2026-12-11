@@ -179,8 +179,14 @@ class LeggedRobot(BaseTask):
                        & (self.commands[:, 2].abs() < self.cfg.rewards.step_retraction_max_yaw_rate))
             self.swing_peak_height.update(sole - ground, support, self.commands, enabled)
         if hasattr(self, "step_retraction"):
+            enabled_envs = None
+            max_slope_deg = getattr(self.cfg.rewards, "step_retraction_max_slope_deg", None)
+            if max_slope_deg is not None and hasattr(self, "orientation_target_normal"):
+                normal = self.orientation_target_normal
+                slope_rad = torch.atan2(normal[:, :2].norm(dim=1), normal[:, 2])
+                enabled_envs = slope_rad <= math.radians(max_slope_deg)
             self.step_retraction.update(self.feet_pos, self.commands, command_world, support,
-                                        self.root_states[:, :2])
+                                        self.root_states[:, :2], enabled_envs=enabled_envs)
             if hasattr(self, "step_clearance"):
                 self.step_clearance.per_foot_cost.masked_fill_(self.step_retraction.stage == StepRetraction.RETRACT, 0.)
                 self.step_clearance.cost[:] = self.step_clearance.per_foot_cost.sum(-1)
@@ -2095,7 +2101,7 @@ class LeggedRobot(BaseTask):
         return self.foot_vertical_force.cost
 
     def _get_raibert_desired_foot_xy(self, commands=None):
-        """Return [env, FL/FR/RL/RR, XY] targets in the full body frame."""
+        """Return [env, FL/FR/RL/RR, XY] targets in the yaw-only horizontal body frame."""
         if commands is None:
             commands = self.commands
         half_length = 0.5 * self.cfg.rewards.raibert_stance_length
@@ -2115,8 +2121,9 @@ class LeggedRobot(BaseTask):
     def _reward_raibert_heuristic(self):
         """Penalize XY error on contact after a confirmed low-force interval.
 
-        Targets use current commands in the full body frame (including roll/pitch).
-        Confirmation suppresses brief force dropouts without delaying touchdown.
+        Targets use current commands in the yaw-only horizontal body frame (excluding roll/pitch).
+        When terrain slope exceeds raibert_stair_slope_deg, apply raibert_stair_x_deadband to X only
+        while retaining full Y penalty.
         """
         contact = self.contact_forces[:, self.raibert_foot_indices, 2] > self.cfg.rewards.raibert_contact_force_threshold
         min_air_steps = self.cfg.rewards.raibert_min_air_steps
@@ -2134,10 +2141,24 @@ class LeggedRobot(BaseTask):
         touchdown &= command_active.unsqueeze(1)
         desired_xy = self._get_raibert_desired_foot_xy()
 
-        foot_world_relative = self.feet_pos[:, self.raibert_foot_order, :] - self.root_states[:, :3].unsqueeze(1)
-        foot_body = quat_rotate_inverse(
-            self.base_quat.repeat_interleave(4, dim=0),
-            foot_world_relative.reshape(-1, 3),
-        ).view(self.num_envs, 4, 3)
-        error = torch.sum(torch.square(foot_body[:, :, :2] - desired_xy), dim=-1)
+        foot_world_relative = self.feet_pos[:, self.raibert_foot_order, :2] - self.root_states[:, :2].unsqueeze(1)
+        x, y, z, w = self.base_quat.unbind(-1)
+        yaw = torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+        cos_y = yaw.cos().unsqueeze(1)
+        sin_y = yaw.sin().unsqueeze(1)
+        foot_yaw_xy = torch.stack((
+            foot_world_relative[:, :, 0] * cos_y + foot_world_relative[:, :, 1] * sin_y,
+            -foot_world_relative[:, :, 0] * sin_y + foot_world_relative[:, :, 1] * cos_y,
+        ), dim=-1)
+        diff = foot_yaw_xy - desired_xy
+        x_err = diff[:, :, 0]
+        y_err = diff[:, :, 1]
+        stair_slope_deg = getattr(self.cfg.rewards, "raibert_stair_slope_deg", None)
+        stair_x_deadband = getattr(self.cfg.rewards, "raibert_stair_x_deadband", 0.0)
+        if stair_slope_deg is not None and stair_x_deadband > 0.0 and hasattr(self, "orientation_target_normal"):
+            normal = self.orientation_target_normal
+            slope_rad = torch.atan2(normal[:, :2].norm(dim=1), normal[:, 2])
+            on_stair = (slope_rad > math.radians(stair_slope_deg)).unsqueeze(1)
+            x_err = torch.where(on_stair, (x_err.abs() - stair_x_deadband).clamp_min(0.0), x_err)
+        error = torch.square(x_err) + torch.square(y_err)
         return torch.sum(error * touchdown, dim=1)

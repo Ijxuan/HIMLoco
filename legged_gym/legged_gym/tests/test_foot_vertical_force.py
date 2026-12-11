@@ -35,8 +35,11 @@ class TestFootVerticalForce(unittest.TestCase):
         return self.s
 
     def test_angle_blend_and_downhill(self):
-        s = self.make((-20., 0., 5., 7.5, 10., 25.))
-        torch.testing.assert_close(s.threshold, torch.tensor([130.,130.,130.,145.,160.,160.]))
+        s = self.make((-20., -10., -7.5, -5., 0., 5., 7.5, 10., 25.))
+        torch.testing.assert_close(
+            s.threshold,
+            torch.tensor([160., 160., 145., 130., 130., 130., 145., 160., 160.]),
+        )
 
     def test_only_positive_world_vertical_force(self):
         s = self.make()

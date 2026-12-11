@@ -22,7 +22,7 @@ from legged_gym.utils import get_args, task_registry
 
 POLICY_SPECS = (
     ("manual_1", -1, -1),
-    ("manual_2", -1, -1),
+    ("manual_2", -2, -1),
     ("latest", -1, -1),
 )
 # POLICY_SPECS = (

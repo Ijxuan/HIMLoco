@@ -74,7 +74,7 @@ class TestBaseHeightCornerRelax(unittest.TestCase):
             r.measured_heights[0] = 0.40 * wx - 0.25 * wy + 20.0
             weight = r._get_base_height_corner_weight()
             torch.testing.assert_close(weight, torch.tensor([1.0]), atol=1e-6, rtol=0.0)
-            expected_cost = (0.20 - 0.26) ** 2
+            expected_cost = (0.20 - r.cfg.rewards.base_height_target) ** 2
             self.assertAlmostEqual(r._reward_base_height().item(), expected_cost, places=6)
 
     def test_stair_entry_midsection_exit_and_up_down_symmetry(self):
@@ -139,14 +139,14 @@ class TestBaseHeightCornerRelax(unittest.TestCase):
         first = r._reward_base_height()
         second = r._reward_base_height()
         torch.testing.assert_close(first, second)
-        self.assertLess(first.item(), (0.20 - 0.26) ** 2 * 0.30)
+        self.assertLess(first.item(), (0.20 - r.cfg.rewards.base_height_target) ** 2 * 0.30)
 
         # Disabled flag (and base LeggedRobotCfg default) leaves raw cost unchanged
         self.assertFalse(LeggedRobotCfg.rewards.base_height_corner_relax)
         r_off = self.make_robot(corner_relax=False)
         self._measure_stair_at(r_off, 0.42, 0.12, 0.20, 6)
         self.assertFalse(hasattr(r_off, 'base_height_corner_fit'))
-        self.assertAlmostEqual(r_off._reward_base_height().item(), (0.20 - 0.26) ** 2, places=6)
+        self.assertAlmostEqual(r_off._reward_base_height().item(), (0.20 - r_off.cfg.rewards.base_height_target) ** 2, places=6)
 
         # Invalid parameters raise ValueError
         with self.assertRaises(ValueError):
