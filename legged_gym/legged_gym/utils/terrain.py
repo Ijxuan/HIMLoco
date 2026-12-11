@@ -93,7 +93,12 @@ class Terrain:
         self.heightsamples = self.height_field_raw
         if self.type=="trimesh":
             self.vertices, self.triangles = compact_heightfield_to_trimesh(
-                self.height_field_raw, self.cfg.horizontal_scale, self.cfg.vertical_scale, self.cfg.slope_treshold)
+                self.height_field_raw,
+                self.cfg.horizontal_scale,
+                self.cfg.vertical_scale,
+                self.cfg.slope_treshold,
+                border_cells=self.border,
+            )
     
     def randomized_terrain(self):
         stair_widths = getattr(self.cfg, "stairs_step_widths", None)
@@ -244,8 +249,77 @@ def pit_terrain(terrain, depth, platform_size=1.):
     terrain.height_field_raw[x1:x2, y1:y2] = -depth
 
 
-def compact_heightfield_to_trimesh(height_field_raw, horizontal_scale, vertical_scale, slope_threshold=None):
-    """Convert a heightfield to a trimesh with exact flat-quad merging and vertex compaction."""
+def _merge_flat_quads(mask, ix, iy, hf, num_cols, max_cells=None):
+    """Merge contiguous axis-aligned flat cells into quads, optionally capped to max_cells."""
+    if not mask.any():
+        return np.zeros((0, 3), dtype=np.int64)
+    if max_cells is None:
+        pad = np.pad(mask, ((0, 0), (1, 1)), constant_values=False)
+        r_s, c_s = np.nonzero((~pad[:, :-1]) & pad[:, 1:])
+        r_e, c_e = np.nonzero(pad[:, :-1] & (~pad[:, 1:]))
+    else:
+        prev_m = np.zeros_like(mask)
+        prev_m[:, 1:] = mask[:, :-1]
+        next_m = np.zeros_like(mask)
+        next_m[:, :-1] = mask[:, 1:]
+        col_idx = np.arange(mask.shape[1])
+        col_cut = (col_idx % max_cells == 0)[None, :]
+        col_end_cut = ((col_idx + 1) % max_cells == 0)[None, :]
+        wide_y = (iy[:-1, 1:] - iy[:-1, :-1]) >= max_cells
+        prev_wide = np.zeros_like(wide_y)
+        prev_wide[:, 1:] = wide_y[:, :-1]
+        next_wide = np.zeros_like(wide_y)
+        next_wide[:, :-1] = wide_y[:, 1:]
+        starts = mask & ((~prev_m) | col_cut | wide_y | prev_wide)
+        ends = mask & ((~next_m) | col_end_cut | wide_y | next_wide)
+        r_s, c_s = np.nonzero(starts)
+        r_e, c_e_inc = np.nonzero(ends)
+        c_e = c_e_inc + 1
+    x_lo = ix[r_s, c_s]
+    x_hi = ix[r_s + 1, c_s]
+    y_lo = iy[r_s, c_s]
+    y_hi = iy[r_e, c_e]
+    z_run = hf[r_s, c_s]
+    order = np.lexsort((r_s, x_lo, z_run, y_hi, y_lo))
+    r_s, c_s, c_e = r_s[order], c_s[order], c_e[order]
+    x_lo, x_hi, y_lo, y_hi, z_run = x_lo[order], x_hi[order], y_lo[order], y_hi[order], z_run[order]
+    same_prev = np.zeros(len(r_s), dtype=bool)
+    same_prev[1:] = (
+        (y_lo[1:] == y_lo[:-1]) & (y_hi[1:] == y_hi[:-1])
+        & (z_run[1:] == z_run[:-1]) & (x_lo[1:] == x_hi[:-1])
+        & (r_s[1:] == r_s[:-1] + 1)
+    )
+    if max_cells is not None:
+        same_prev[1:] &= (
+            ((r_s[1:] // max_cells) == (r_s[:-1] // max_cells))
+            & ((x_hi[1:] - x_lo[1:]) < max_cells)
+            & ((x_hi[:-1] - x_lo[:-1]) < max_cells)
+        )
+    start_idx = np.flatnonzero(~same_prev)
+    end_idx = np.append(start_idx[1:] - 1, len(r_s) - 1)
+    v0 = r_s[start_idx].astype(np.int64) * num_cols + c_s[start_idx]
+    v1 = r_s[start_idx].astype(np.int64) * num_cols + c_e[start_idx]
+    v2 = (r_s[end_idx] + 1).astype(np.int64) * num_cols + c_s[end_idx]
+    v3 = (r_s[end_idx] + 1).astype(np.int64) * num_cols + c_e[end_idx]
+    tris = np.empty((2 * len(start_idx), 3), dtype=np.int64)
+    tris[0::2, 0] = v0; tris[0::2, 1] = v3; tris[0::2, 2] = v1
+    tris[1::2, 0] = v0; tris[1::2, 1] = v2; tris[1::2, 2] = v3
+    return tris
+
+
+def compact_heightfield_to_trimesh(
+    height_field_raw,
+    horizontal_scale,
+    vertical_scale,
+    slope_threshold=None,
+    max_flat_span=0.10,
+    border_cells=0,
+):
+    """Convert a heightfield to a trimesh with bounded flat-quad merging and vertex compaction."""
+    if max_flat_span is not None and (not np.isfinite(max_flat_span) or max_flat_span <= 0):
+        raise ValueError("max_flat_span must be finite and positive")
+    if int(border_cells) != border_cells or border_cells < 0:
+        raise ValueError("border_cells must be a non-negative integer")
     hf = np.asarray(height_field_raw)
     num_rows, num_cols = hf.shape
     ix = np.broadcast_to(np.arange(num_rows, dtype=np.int32)[:, None], (num_rows, num_cols)).copy()
@@ -290,32 +364,19 @@ def compact_heightfield_to_trimesh(height_field_raw, horizontal_scale, vertical_
 
     tri_chunks = []
     if aa_flat.any():
-        pad = np.pad(aa_flat, ((0, 0), (1, 1)), constant_values=False)
-        r_s, c_s = np.nonzero((~pad[:, :-1]) & pad[:, 1:])
-        r_e, c_e = np.nonzero(pad[:, :-1] & (~pad[:, 1:]))
-        x_lo = ix[r_s, c_s]
-        x_hi = ix[r_s + 1, c_s]
-        y_lo = iy[r_s, c_s]
-        y_hi = iy[r_e, c_e]
-        z_run = hf[r_s, c_s]
-        order = np.lexsort((x_lo, z_run, y_hi, y_lo))
-        r_s, c_s, c_e = r_s[order], c_s[order], c_e[order]
-        x_lo, x_hi, y_lo, y_hi, z_run = x_lo[order], x_hi[order], y_lo[order], y_hi[order], z_run[order]
-        same_prev = np.zeros(len(r_s), dtype=bool)
-        same_prev[1:] = (
-            (y_lo[1:] == y_lo[:-1]) & (y_hi[1:] == y_hi[:-1])
-            & (z_run[1:] == z_run[:-1]) & (x_lo[1:] == x_hi[:-1])
-        )
-        start_idx = np.flatnonzero(~same_prev)
-        end_idx = np.append(start_idx[1:] - 1, len(r_s) - 1)
-        v0 = r_s[start_idx].astype(np.int64) * num_cols + c_s[start_idx]
-        v1 = r_s[start_idx].astype(np.int64) * num_cols + c_e[start_idx]
-        v2 = (r_s[end_idx] + 1).astype(np.int64) * num_cols + c_s[end_idx]
-        v3 = (r_s[end_idx] + 1).astype(np.int64) * num_cols + c_e[end_idx]
-        flat_tris = np.empty((2 * len(start_idx), 3), dtype=np.int64)
-        flat_tris[0::2, 0] = v0; flat_tris[0::2, 1] = v3; flat_tris[0::2, 2] = v1
-        flat_tris[1::2, 0] = v0; flat_tris[1::2, 1] = v2; flat_tris[1::2, 2] = v3
-        tri_chunks.append(flat_tris)
+        if max_flat_span is None:
+            tri_chunks.append(_merge_flat_quads(aa_flat, ix, iy, hf, num_cols, max_cells=None))
+        else:
+            max_cells = max(1, int(round(max_flat_span / horizontal_scale)))
+            halo_cells = int(round(2.0 / horizontal_scale))
+            outer = max(0, int(border_cells) - halo_cells)
+            if outer > 0 and 2 * outer < min(num_rows - 1, num_cols - 1):
+                fine = np.zeros_like(aa_flat)
+                fine[outer:num_rows - 1 - outer, outer:num_cols - 1 - outer] = True
+                tri_chunks.append(_merge_flat_quads(aa_flat & fine, ix, iy, hf, num_cols, max_cells=max_cells))
+                tri_chunks.append(_merge_flat_quads(aa_flat & (~fine), ix, iy, hf, num_cols, max_cells=None))
+            else:
+                tri_chunks.append(_merge_flat_quads(aa_flat, ix, iy, hf, num_cols, max_cells=max_cells))
 
     if vert_x.any():
         pad_vx = np.pad(vert_x, ((0, 0), (1, 1)), constant_values=False)

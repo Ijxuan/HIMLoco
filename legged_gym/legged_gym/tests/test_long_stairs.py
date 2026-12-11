@@ -185,5 +185,48 @@ class TestLongStairs(unittest.TestCase):
         max_z = hf.max() * v
         self.assertTrue(np.any(np.isclose(p0[same_z, 2], max_z)))
         self.assertTrue(np.any(np.isclose(p0[same_z, 2], 0.0)))
+        # Default max_flat_span=0.10 caps interior flat-platform triangles (away from risers).
+        cx = (p0[:, 0] + p1[:, 0] + p2[:, 0]) / 3.0
+        cy = (p0[:, 1] + p1[:, 1] + p2[:, 1]) / 3.0
+        dx = np.maximum(np.maximum(p0[:, 0], p1[:, 0]), p2[:, 0]) - np.minimum(np.minimum(p0[:, 0], p1[:, 0]), p2[:, 0])
+        dy = np.maximum(np.maximum(p0[:, 1], p1[:, 1]), p2[:, 1]) - np.minimum(np.minimum(p0[:, 1], p1[:, 1]), p2[:, 1])
+        pyr_top = same_z & np.isclose(p0[:, 2], max_z) & (cx > 2.15) & (cx < 2.85) & (cy > 2.15) & (cy < 2.85)
+        self.assertTrue(pyr_top.any())
+        self.assertLessEqual(float(dx[pyr_top].max()), 0.10 + 1e-6)
+        self.assertLessEqual(float(dy[pyr_top].max()), 0.10 + 1e-6)
+        long_mid = same_z & np.isclose(p0[:, 2], 0.0) & (cx > 2.15) & (cx < 2.85) & (cy > 6.1) & (cy < 6.9)
+        self.assertTrue(long_mid.any())
+        self.assertLessEqual(float(dx[long_mid].max()), 0.10 + 1e-6)
+        self.assertLessEqual(float(dy[long_mid].max()), 0.10 + 1e-6)
+
+    def test_compact_heightfield_to_trimesh_border_and_validation(self):
+        h, v = 0.05, 0.005
+        hf = np.zeros((160, 160), dtype=np.int16)
+        hf[60:100, 60:100] = 20  # Elevated 2m x 2m flat pad inside a 3m flat border.
+
+        verts_no_border, tris_no_border = compact_heightfield_to_trimesh(hf, h, v, slope_threshold=0.75, border_cells=0)
+        verts_b, tris_b = compact_heightfield_to_trimesh(hf, h, v, slope_threshold=0.75, border_cells=60)
+        self.assertLess(len(tris_b), len(tris_no_border))
+
+        p0, p1, p2 = verts_b[tris_b[:, 0]], verts_b[tris_b[:, 1]], verts_b[tris_b[:, 2]]
+        cross = np.cross(p1 - p0, p2 - p0)
+        up_area = 0.5 * cross[cross[:, 2] > 0, 2].sum()
+        expected_area = (hf.shape[0] - 1) * (hf.shape[1] - 1) * h * h
+        self.assertAlmostEqual(float(up_area), expected_area, places=2)
+
+        # Elevated interior flat pad remains bounded to <= 0.10 m.
+        top = (p0[:, 2] == p1[:, 2]) & (p0[:, 2] == p2[:, 2]) & np.isclose(p0[:, 2], 20 * v)
+        dx = np.maximum(np.maximum(p0[top, 0], p1[top, 0]), p2[top, 0]) - np.minimum(np.minimum(p0[top, 0], p1[top, 0]), p2[top, 0])
+        dy = np.maximum(np.maximum(p0[top, 1], p1[top, 1]), p2[top, 1]) - np.minimum(np.minimum(p0[top, 1], p1[top, 1]), p2[top, 1])
+        self.assertTrue(top.any())
+        self.assertLessEqual(float(dx.max()), 0.10 + 1e-6)
+        self.assertLessEqual(float(dy.max()), 0.10 + 1e-6)
+
+        with self.assertRaises(ValueError):
+            compact_heightfield_to_trimesh(hf, h, v, max_flat_span=0.0)
+        with self.assertRaises(ValueError):
+            compact_heightfield_to_trimesh(hf, h, v, max_flat_span=-0.1)
+        with self.assertRaises(ValueError):
+            compact_heightfield_to_trimesh(hf, h, v, border_cells=-1)
 
 if __name__=='__main__':unittest.main()
