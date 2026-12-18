@@ -9,13 +9,14 @@ class FootVerticalForce:
         self.stairs = float(cfg.foot_vertical_force_stair_threshold)
         self.flat_angle = float(cfg.foot_vertical_force_flat_angle_deg)
         self.stair_angle = float(cfg.foot_vertical_force_stair_angle_deg)
-        self.min_speed = float(cfg.foot_vertical_force_min_forward_speed)
-        values = (self.flat, self.stairs, self.flat_angle,
-                  self.stair_angle, self.min_speed)
+        # Historical snapshots can still request the forward-only gate.
+        self.min_speed = cfg.foot_vertical_force_min_forward_speed
+        values = (self.flat, self.stairs, self.flat_angle, self.stair_angle)
         if (not all(math.isfinite(v) for v in values)
                 or not 0 < self.flat <= self.stairs
                 or not 0 <= self.flat_angle < self.stair_angle < 90
-                or self.min_speed <= 0 or decimation < 1):
+                or (self.min_speed is not None and not 0 < self.min_speed < math.inf)
+                or decimation < 1):
             raise ValueError("Invalid foot_vertical_force configuration")
         self.decimation = decimation
         self.cost = torch.zeros(num_envs, device=device)
@@ -38,7 +39,10 @@ class FootVerticalForce:
         alpha = ((self.target_uphill_deg.abs() - self.flat_angle)
                  / (self.stair_angle - self.flat_angle)).clamp(0., 1.)
         self.threshold.copy_(self.flat + (self.stairs - self.flat) * alpha)
-        self.active.copy_(commands[:, 0] >= self.min_speed)
+        if self.min_speed is None:
+            self.active.fill_(True)
+        else:
+            self.active.copy_(commands[:, 0] >= self.min_speed)
         self.cost.zero_()
 
     def accumulate(self, foot_force_world):

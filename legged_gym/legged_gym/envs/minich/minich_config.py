@@ -18,6 +18,10 @@ class MiniChRoughCfg(LeggedRobotCfg):
     class terrain(LeggedRobotCfg.terrain):
         horizontal_scale = 0.05  # Exact grid for 15 cm (3 cells), 20 cm (4), 30 cm (6).
         stairs_step_widths = (0.15, 0.15, 0.20, 0.20, 0.30)
+        # 各方向内从 0 计列。另有两列专用上楼，金字塔多留一列短下楼。
+        stairs_down_short_columns = (1, 2)     # 从中心向外上楼
+        stairs_up_short_columns = (1, 2, 3)    # 从中心向外下楼
+        stairs_outer_margin = 1.30  # m，外圈额外留白，外侧再加一段踏深。
         long_stairs_enabled = True
         long_stairs_fraction = 0.15  # 3 of the default 20 curriculum columns.
         long_stairs_start_level = 2  # Zero-based; rows 0 and 1 remain flat.
@@ -25,6 +29,8 @@ class MiniChRoughCfg(LeggedRobotCfg):
         long_stairs_height_levels = [0.08, 0.10, 0.12]  # 等级 2、3、4 起的单级高度（米）。
         long_stairs_depth = 1.20
         long_stairs_count = 2
+        long_stairs_short_depths = (0.15, 0.20)  # 前两列用窄梯，余列保留原宽梯。
+        long_stairs_short_count = 5
         long_stairs_approach = 1.20  # Spawn-center to first riser; independent of tread depth.
         long_stairs_spawn_range = 0.25
         long_stairs_success_hold_s = 0.20
@@ -91,6 +97,7 @@ class MiniChRoughCfg(LeggedRobotCfg):
             dof_acc = -2.5e-7
             joint_power = -2e-5
             foot_vertical_force = -1e-4
+            touchdown_speed = -0.01  # 每足每次确认落脚的最大扣分
             base_height = -30.0
             com_foot_center = 0.0  # 历史无此项，关闭后加的质心居中惩罚。
             step_retraction = 0.10  # 历史后摆：全部环境满足命令门槛时生效。
@@ -182,9 +189,9 @@ class MiniChRoughCfg(LeggedRobotCfg):
 
         swing_peak_height_min = 0.025
         swing_peak_height_target = 0.05
-        swing_peak_height_max = 0.14  # 放宽上界至 14 cm，避免惩罚 12 cm 跨阶抬腿。
+        swing_peak_height_max = 0.11
         swing_peak_height_min_air_time = 0.08
-        swing_peak_height_reference_period = 0.40
+        swing_peak_height_reference_period = 0.48  # 24 个控制帧，仅折减正分。
         swing_peak_height_timeout = 0.50
         swing_peak_height_stance_time = 0.06
         swing_peak_height_landing_time = 0.04
@@ -196,7 +203,9 @@ class MiniChRoughCfg(LeggedRobotCfg):
         foot_vertical_force_stair_threshold = 135.0  # N per foot
         foot_vertical_force_flat_angle_deg = 5.0
         foot_vertical_force_stair_angle_deg = 10.0
-        foot_vertical_force_min_forward_speed = 0.1  # m/s; stand/backward/sideways excluded
+        foot_vertical_force_min_forward_speed = None  # 全部指令，包括静止与原地转向
+        touchdown_speed_start = 1.2  # m/s，向下为正
+        touchdown_speed_cap = 2.2
         orientation_window_half_length = 0.4  # Forward reach and longitudinal Gaussian scale (m).
         orientation_window_rear_length = 0.20  # Rearward reach from the base (m).
         orientation_window_half_width = 0.2   # 0.4 m lateral fitting window.

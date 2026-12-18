@@ -123,18 +123,35 @@ class Terrain:
             if not stair_widths:
                 raise ValueError("stairs_step_widths must be non-empty when set")
         ordinary_cols = self.cfg.num_cols - self.long_stair_columns
+        short_depths = getattr(self.cfg, "long_stairs_short_depths", ())
+        self.long_stair_counts = np.zeros(self.cfg.num_cols, dtype=np.int32)
+        self.long_stair_landing_x = np.zeros(self.cfg.num_cols, dtype=np.float32)
         stairs_down_col = 0
         stairs_up_col = 0
         for j in range(self.cfg.num_cols):
             choice = j / ordinary_cols + 0.001
             stair_step_width = None
+            margin = 0.
             if j < ordinary_cols and stair_widths is not None:
                 if self.proportions[1] <= choice < self.proportions[2]:
                     stair_step_width = stair_widths[stairs_down_col % len(stair_widths)]
+                    if stairs_down_col in getattr(self.cfg, "stairs_down_short_columns", ()):
+                        margin = self.cfg.stairs_outer_margin
                     stairs_down_col += 1
                 elif self.proportions[2] <= choice < self.proportions[3]:
                     stair_step_width = stair_widths[stairs_up_col % len(stair_widths)]
+                    if stairs_up_col in getattr(self.cfg, "stairs_up_short_columns", ()):
+                        margin = self.cfg.stairs_outer_margin
                     stairs_up_col += 1
+            if j >= ordinary_cols:
+                index = j - ordinary_cols
+                if index < len(short_depths):
+                    depth, count = short_depths[index], self.cfg.long_stairs_short_count
+                else:
+                    depth, count = self.cfg.long_stairs_depth, self.cfg.long_stairs_count
+                approach = getattr(self.cfg, "long_stairs_approach", depth)
+                self.long_stair_counts[j] = count
+                self.long_stair_landing_x[j] = approach + (count - 1) * depth
             for i in range(self.cfg.num_rows):
                 difficulty = i / self.cfg.num_rows
                 if j >= ordinary_cols:
@@ -142,11 +159,10 @@ class Terrain:
                         length=self.width_per_env_pixels, vertical_scale=self.cfg.vertical_scale,
                         horizontal_scale=self.cfg.horizontal_scale)
                     if i >= self.cfg.long_stairs_start_level:
-                        long_tread_stairs(terrain, long_stair_height(self.cfg, i),
-                                          self.cfg.long_stairs_depth, self.cfg.long_stairs_count,
-                                          approach=getattr(self.cfg, "long_stairs_approach", None))
+                        long_tread_stairs(terrain, long_stair_height(self.cfg, i), depth, count, approach)
                 else:
-                    terrain = self.make_terrain(choice, difficulty, stair_step_width=stair_step_width)
+                    terrain = self.make_terrain(choice, difficulty, stair_step_width=stair_step_width,
+                                                stair_outer_margin=margin)
                 self.add_terrain_to_map(terrain, i, j)
 
     def selected_terrain(self):
@@ -164,7 +180,7 @@ class Terrain:
             eval(terrain_type)(terrain, **self.cfg.terrain_kwargs.terrain_kwargs)
             self.add_terrain_to_map(terrain, i, j)
     
-    def make_terrain(self, choice, difficulty, stair_step_width=None):
+    def make_terrain(self, choice, difficulty, stair_step_width=None, stair_outer_margin=0.):
         terrain = terrain_utils.SubTerrain(   "terrain",
                                 width=self.width_per_env_pixels,
                                 length=self.width_per_env_pixels,
@@ -191,7 +207,8 @@ class Terrain:
             if stair_step_width is None:
                 terrain_utils.pyramid_stairs_terrain(terrain, step_width=0.30, step_height=step_height, platform_size=3.)
             else:
-                exact_pyramid_stairs_terrain(terrain, step_width=stair_step_width, step_height=step_height, platform_size=3.)
+                exact_pyramid_stairs_terrain(terrain, step_width=stair_step_width, step_height=step_height,
+                                             platform_size=3., outer_margin=stair_outer_margin)
         elif choice < self.proportions[4]:
             num_rectangles = 20
             rectangle_min_size = 1.
@@ -438,8 +455,8 @@ def compact_heightfield_to_trimesh(
     return vertices, triangles
 
 
-def exact_pyramid_stairs_terrain(terrain, step_width, step_height, platform_size=1.):
-    """Generate pyramid stairs using rounded cell counts verified against grid spacing."""
+def exact_pyramid_stairs_terrain(terrain, step_width, step_height, platform_size=1., outer_margin=0.):
+    """Inset the original rings, leaving the outer landing at tile-edge height."""
     if not np.isfinite(step_width) or step_width <= 0:
         raise ValueError("Pyramid stair step_width must be finite and positive")
     if not np.isfinite(platform_size) or platform_size <= 0:
@@ -450,13 +467,18 @@ def exact_pyramid_stairs_terrain(terrain, step_width, step_height, platform_size
     platform_cells = int(round(platform_size / terrain.horizontal_scale))
     if platform_cells <= 0 or not np.isclose(platform_cells * terrain.horizontal_scale, platform_size):
         raise ValueError("Pyramid stair platform_size must be representable on the height grid")
+    if not np.isfinite(outer_margin) or outer_margin < 0:
+        raise ValueError("Pyramid stair outer margin must be finite and nonnegative")
+    margin_cells = int(round(outer_margin / terrain.horizontal_scale))
+    if (not np.isclose(margin_cells * terrain.horizontal_scale, outer_margin)
+            or 2 * margin_cells + platform_cells >= min(terrain.width, terrain.length)):
+        raise ValueError("Pyramid stair outer margin must fit the grid and leave room for stairs")
     height_cells = int(round(step_height / terrain.vertical_scale))
 
     height = 0
-    start_x = 0
-    stop_x = terrain.width
-    start_y = 0
-    stop_y = terrain.length
+    start_x = start_y = margin_cells
+    stop_x = terrain.width - margin_cells
+    stop_y = terrain.length - margin_cells
     while (stop_x - start_x) > platform_cells and (stop_y - start_y) > platform_cells:
         start_x += width_cells
         stop_x -= width_cells

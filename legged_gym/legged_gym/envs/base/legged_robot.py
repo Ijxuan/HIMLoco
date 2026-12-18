@@ -51,6 +51,7 @@ from legged_gym.utils.stair_step import StairStep
 from legged_gym.utils.stair_gait import StairGait
 from legged_gym.utils.step_retraction import StepRetraction
 from legged_gym.utils.foot_vertical_force import FootVerticalForce
+from legged_gym.utils.touchdown_speed import TouchdownSpeed
 from legged_gym.utils.math import quat_apply_yaw, wrap_to_pi, torch_rand_sqrt_float
 from legged_gym.utils.helpers import class_to_dict
 from .legged_robot_config import LeggedRobotCfg
@@ -154,6 +155,8 @@ class LeggedRobot(BaseTask):
         self.feet_vel = self.rigid_body_states.view(self.num_envs, self.num_bodies, 13)[:, self.feet_indices, 7:10]
 
         self._post_physics_step_callback()
+        if hasattr(self, "touchdown_speed"):
+            self.touchdown_speed.update(self.contact_forces[:, self.feet_indices, 2], self.feet_vel[..., 2])
         if getattr(self.cfg.rewards, "terrain_relative_orientation", False):
             self._update_orientation_reference()
 
@@ -266,6 +269,8 @@ class LeggedRobot(BaseTask):
             self.step_clearance.reset(env_ids)
         if hasattr(self, "foot_vertical_force"):
             self.foot_vertical_force.reset(env_ids)
+        if hasattr(self, "touchdown_speed"):
+            self.touchdown_speed.reset(env_ids)
         if hasattr(self, "step_retraction"):
             self.step_retraction.reset(env_ids)
         if hasattr(self, "swing_peak_height"):
@@ -905,11 +910,10 @@ class LeggedRobot(BaseTask):
         enabled = self.long_stair_mask & (self.terrain_levels >= cfg.long_stairs_start_level)
         local = self.feet_pos - self.env_origins[:, None, :]
         radius = self.cfg.rewards.step_clearance_foot_radius
-        approach = getattr(cfg, "long_stairs_approach", cfg.long_stairs_depth)
-        threshold = approach + (cfg.long_stairs_count - 1) * cfg.long_stairs_depth + radius + cfg.horizontal_scale
+        threshold = self.long_stair_landing_x[:, None] + radius + cfg.horizontal_scale
         same_landing = (local[..., 0] >= threshold).all(1) | (local[..., 0] <= -threshold).all(1)
         inside = (local[..., 0].abs() < cfg.terrain_length / 2 - radius).all(1) & (local[..., 1].abs() < cfg.terrain_width / 2 - radius).all(1)
-        top_height = cfg.long_stairs_count * self.long_stair_step_heights[self.terrain_levels]
+        top_height = self.long_stair_counts * self.long_stair_step_heights[self.terrain_levels]
         high = (local[..., 2] >= top_height[:, None] + radius - .02).all(1)
         supported = (self.contact_forces[:, self.feet_indices, 2] > 1.).sum(1) >= 2
         valid = enabled & same_landing & inside & high & supported & (self.projected_gravity[:, 2] < -.7)
@@ -1142,6 +1146,11 @@ class LeggedRobot(BaseTask):
         """ Prepares a list of reward functions, whcih will be called to compute the total reward.
             Looks for self._reward_<REWARD_NAME>, where <REWARD_NAME> are names of all non zero reward scales in the cfg.
         """
+        if self.reward_scales.get("touchdown_speed", 0.) != 0.:
+            if self.cfg.sim.physx.contact_collection == 0:
+                raise ValueError("touchdown_speed requires contact collection")
+            self.touchdown_speed = TouchdownSpeed(
+                self.num_envs, len(self.feet_indices), self.device, self.cfg.rewards, self.dt)
         if self.reward_scales.get("foot_vertical_force", 0.) != 0.:
             if (not hasattr(self, "orientation_target_normal")
                     or self.cfg.sim.physx.contact_collection == 0):
@@ -1372,6 +1381,10 @@ class LeggedRobot(BaseTask):
                 long_columns = np.arange(self.cfg.terrain.num_cols) >= ordinary_cols
                 if long_columns.any():
                     self.long_stair_mask = torch.as_tensor(long_columns, device=self.device)[self.terrain_types]
+                    self.long_stair_counts = torch.as_tensor(
+                        self.terrain.long_stair_counts, device=self.device)[self.terrain_types]
+                    self.long_stair_landing_x = torch.as_tensor(
+                        self.terrain.long_stair_landing_x, device=self.device)[self.terrain_types]
                     # Only the newer variable-height course caps initial levels.
                     # Historical fixed-height stairs retain the ordinary initial draw.
                     if getattr(self.cfg.terrain, "long_stairs_height_levels", None) is not None:
@@ -2099,6 +2112,9 @@ class LeggedRobot(BaseTask):
     def _reward_foot_vertical_force(self):
         # Pure cached rate: repeated reward queries cannot consume/reset samples.
         return self.foot_vertical_force.cost
+
+    def _reward_touchdown_speed(self):
+        return self.touchdown_speed.cost
 
     def _get_raibert_desired_foot_xy(self, commands=None):
         """Return [env, FL/FR/RL/RR, XY] targets in the yaw-only horizontal body frame."""

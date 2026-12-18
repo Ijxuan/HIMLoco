@@ -44,6 +44,7 @@ class TestLongStairs(unittest.TestCase):
         cfg=types.SimpleNamespace(**{k:getattr(MiniChRoughCfg.terrain,k) for k in dir(MiniChRoughCfg.terrain) if not k.startswith('_')})
         cfg.mesh_type='heightfield';cfg.border_size=0.
         # Explicitly exercise the retained short-tread course, with 20 cm treads.
+        cfg.long_stairs_short_depths = ()
         cfg.long_stairs_height_levels=[.08,.10,.12,.15,.18];cfg.long_stairs_depth=.20
         t=Terrain(cfg,20)
         self.assertEqual(t.long_stair_columns,3)
@@ -78,6 +79,8 @@ class TestLongStairs(unittest.TestCase):
         r.cfg=MiniChRoughCfg();r.cfg.terrain.long_stairs_height_levels=[.08,.10,.12,.15,.18]
         r.cfg.terrain.long_stairs_depth=.20;r.num_envs=3;r.device='cpu';r.dt=.02
         r.long_stair_mask=torch.tensor([True,True,False])
+        r.long_stair_counts=torch.tensor([2,2,0])
+        r.long_stair_landing_x=torch.tensor([1.4,1.4,0.])
         r.terrain_levels=torch.tensor([2,2,2]);r.terrain_types=torch.zeros(3,dtype=torch.long)
         r.long_stair_success=torch.zeros(3,dtype=torch.bool);r.long_stair_hold=torch.zeros(3)
         r.long_stair_step_heights=torch.tensor([long_stair_height(r.cfg.terrain,i) for i in range(10)])
@@ -86,6 +89,43 @@ class TestLongStairs(unittest.TestCase):
         r.feet_indices=torch.arange(4);r.contact_forces=torch.zeros(3,4,3);r.contact_forces[...,2]=10
         r.projected_gravity=torch.tensor([[0.,0.,-1.]]*3)
         return r
+
+    def test_mixed_columns_use_actual_last_riser_for_promotion(self):
+        r = self.robot()
+        r.cfg = MiniChRoughCfg()
+        cfg = r.cfg.terrain
+        cfg.mesh_type = 'heightfield'
+        cfg.border_size = 0.
+        r.terrain = Terrain(cfg, 20)
+        r.num_envs = 20
+        r._get_env_origins()
+        self.assertEqual(r.long_stair_counts[-3:].tolist(), [5, 5, 2])
+        torch.testing.assert_close(r.long_stair_landing_x[-3:], torch.tensor([1.8, 2., 2.4]))
+        for col, depth, count in ((17, 3, 5), (18, 4, 5), (19, 24, 2)):
+            for row in range(10):
+                tile = r.terrain.height_field_raw[row*160:(row+1)*160, col*160:(col+1)*160]
+                rise = [0, 0, 16, 20, 24][min(row, 4)]
+                profile = np.repeat(np.arange(1, count), depth) * rise
+                expected = np.r_[np.zeros(24), profile, np.full(56-len(profile), count*rise)]
+                np.testing.assert_array_equal(tile[80:, 80], expected)
+                np.testing.assert_array_equal(tile[80:0:-1, 80], expected)
+
+        r.terrain_levels[:] = 4
+        r.env_origins = r.terrain_origins[r.terrain_levels, r.terrain_types]
+        r.contact_forces = torch.full((20, 4, 3), 10.)
+        r.projected_gravity = torch.tensor([[0., 0., -1.]] * 20)
+        r.feet_pos = r.env_origins[:, None, :].repeat(1, 4, 1)
+        r.feet_pos[-3:, :, 0] += torch.tensor([[1.90], [-1.90], [2.50]])
+        r.feet_pos[-3:, :, 2] += torch.tensor([[.50], [.62], [.26]])
+        for _ in range(11):
+            r._update_long_stair_success()
+        # 15 cm column is too low. 20 cm column has not crossed its last riser.
+        self.assertEqual(r.long_stair_success[-3:].tolist(), [False, False, True])
+        r.feet_pos[-3, :, 2] += .12
+        r.feet_pos[-2, :, 0] -= .20
+        for _ in range(11):
+            r._update_long_stair_success()
+        self.assertTrue(r.long_stair_success[-3:].all())
 
     def test_success_requires_hold_all_feet_and_tile(self):
         r=self.robot();r.feet_pos[1,0,0]=1.3
@@ -141,13 +181,25 @@ class TestLongStairs(unittest.TestCase):
             for offset, width_m in enumerate(expected_widths):
                 w = int(round(width_m / cfg.horizontal_scale))
                 col = base_col + offset
-                profile = t.height_field_raw[row * rows:(row + 1) * rows, col * cols + centre_col]
-                self.assertEqual(profile[w - 1], 0)
-                np.testing.assert_array_equal(profile[w:2 * w], [sign * rise] * w)
-                np.testing.assert_array_equal(profile[2 * w:3 * w], [2 * sign * rise] * w)
+                tile = t.height_field_raw[row * rows:(row + 1) * rows, col * cols:(col+1)*cols]
+                short = col in (7, 8, 12, 13, 14)
+                margin = 26 if short else 0
+                for profile in (tile[:, centre_col], tile[rows//2, :]):
+                    np.testing.assert_array_equal(profile, profile[::-1])
+                    edges = np.flatnonzero(np.diff(profile[:rows//2])) + 1
+                    np.testing.assert_array_equal(edges, np.arange(margin+w, 50+w, w))
+                    np.testing.assert_array_equal(np.diff(profile)[edges-1], sign * rise)
+                    self.assertEqual(profile[0], 0)
+                    if short:
+                        self.assertEqual(len(edges), 8 if w == 3 else 6)
+                        self.assertEqual(rows - 2*edges[-1], 60)  # 3 m central platform
+                        self.assertIn(edges[0], (29, 30))  # 1.45 / 1.50 m per side
         bad = terrain_utils.SubTerrain(width=80, length=80, horizontal_scale=0.1, vertical_scale=0.005)
         with self.assertRaises(ValueError):
             exact_pyramid_stairs_terrain(bad, 0.15, 0.10, platform_size=3.0)
+        for margin in (-.1, 1.35, 2.5, float('nan')):
+            with self.assertRaises(ValueError):
+                exact_pyramid_stairs_terrain(bad, .20, .10, platform_size=3., outer_margin=margin)
 
     def test_compact_heightfield_to_trimesh_preserves_geometry_and_compacts(self):
         h, v = 0.05, 0.005

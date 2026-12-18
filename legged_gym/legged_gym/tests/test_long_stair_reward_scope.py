@@ -8,6 +8,7 @@ from legged_gym.envs.base.legged_robot import LeggedRobot
 from legged_gym.envs.minich.minich_config import MiniChRoughCfg
 from legged_gym.utils.step_retraction import StepRetraction
 from legged_gym.utils.swing_peak_height import SwingPeakHeight
+from legged_gym.utils.touchdown_speed import TouchdownSpeed
 
 
 class TestHistoricalRewardScope(unittest.TestCase):
@@ -34,6 +35,7 @@ class TestHistoricalRewardScope(unittest.TestCase):
         r._sample_step_heights = lambda xy: torch.zeros(10,4)
         r.step_retraction = StepRetraction(10,4,'cpu',r.cfg.rewards,.02)
         r.swing_peak_height = SwingPeakHeight(10,4,'cpu',r.cfg.rewards,.02)
+        r.touchdown_speed = TouchdownSpeed(10,4,'cpu',r.cfg.rewards,.02)
         # Stop after the real reward update; no simulator/reset state is needed.
         r.check_termination = Mock(side_effect=StopIteration)
         def update(n):
@@ -44,9 +46,12 @@ class TestHistoricalRewardScope(unittest.TestCase):
         r.contact_forces.zero_(); r.rigid_body_states[:,:,2] = .07
         update(2)
         r.rigid_body_states[:,:,0] = -torch.sign(r.commands[:,0,None])*.01
+        r.rigid_body_states[:,:,9] = -2.2
         update(4)
+        r.rigid_body_states[:,:,9] = 0.
         r.rigid_body_states[:,:,2] = .02; r.contact_forces[:,:,2] = 10
         update(2)
+        torch.testing.assert_close(r._reward_touchdown_speed(), torch.full((10,), 200.))
         self.assertTrue((r.step_retraction.stats['positive_sum'][[0,1,2,3,6,7,8,9]] > 0).all())
         self.assertEqual(r.step_retraction.stats['count'][[4,5]].sum().item(), 0.)
         self.assertTrue((r.swing_peak_height.stats['positive_sum'][:2] > 0).all())

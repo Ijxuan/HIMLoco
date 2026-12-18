@@ -67,6 +67,19 @@ class TestFootVerticalForce(unittest.TestCase):
         for _ in range(4):s.accumulate(force)
         torch.testing.assert_close(s.cost,torch.tensor([0.,0.,0.,400.,400.]))
 
+    def test_all_commands_when_gate_disabled(self):
+        self.make((0.,)*5, (0., -.3, 0., 0., .3))
+        normal, quat, commands = self.inputs
+        commands[2, 1] = .4
+        commands[3, 2] = .5
+        s = module.FootVerticalForce(5, 'cpu', config(foot_vertical_force_min_forward_speed=None), 4)
+        s.begin(normal, quat, commands)
+        force = torch.zeros(5, 4, 3)
+        force[..., 2] = 140.
+        for _ in range(4):
+            s.accumulate(force)
+        torch.testing.assert_close(s.cost, torch.full((5,), 400.))
+
     def test_threshold_does_not_follow_actual_body_pitch(self):
         s = self.make()
         normal,quat,commands=self.inputs
