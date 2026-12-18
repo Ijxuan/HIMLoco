@@ -1,28 +1,32 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Three-policy Mini Cheetah playback on twenty exact 15 cm / 20 cm stairs.
+"""三台 Mini Cheetah 分道回放实物楼梯。尺寸见 minich_stair_course.py。
 
 From this directory:
     conda activate gym4
     python -u play_minich_stairs.py --task=minich
 
-CPU smoke playback:
-    python -u play_minich_stairs.py --headless --sim_device=cpu --pipeline=cpu --rl_device=cpu
+Headless GPU playback:
+    python -u play_minich_stairs.py --headless --sim_device cuda:0 --rl_device cuda:0 --seed 1
 """
 from types import SimpleNamespace
 import math
 
 import play_minich_flat_height as flat  # Import Isaac Gym before torch.
+import minich_stair_course as course
 import numpy as np
 import torch
 
 from legged_gym.envs.base.legged_robot import LeggedRobot
 from legged_gym.utils import get_args, task_registry
 
-# Same selection as the flat viewer. Each network controls one robot only.
+# 仅用于本脚本的三段楼梯回放。地面和其他部位的摩擦系数不变。
+FOOT_FRICTION = 2.0
+ENABLE_VEL_LIMIT = False     # 只限制四个小腿关节，False 恢复原始控制和模型上限
+MAX_JOINT_VEL = 15.0        # rad/s，小腿目标角变化率和仿真速度上限，实际速度仍可能瞬时超出
 
 POLICY_SPECS = (
     ("manual_1", -1, -1),
-    ("manual_2", -2, -1),
+    ("manual_2", -1, -1),
     ("latest", -1, -1),
 )
 # POLICY_SPECS = (
@@ -36,30 +40,29 @@ POLICY_SPECS = (
 #     ("latest", "Dec08_11-09-57_smoke_minich", -1),
 # )
 STAIR_START_X_M = 0.5
-STAIR_HEIGHT_M = 0.12
+ENV_SPACING_M = 1.0
+# 以下三个参数只供复用本脚本的等高楼梯诊断使用。
+STAIR_HEIGHT_M = 0.10
 STAIR_DEPTH_M = 0.2  # 每级台阶沿前进方向的水平深度，单位：米；0.20 为 20 厘米，改为 0.30 即 30 厘米。
 STAIR_COUNT = 20
-ENV_SPACING_M = 1.0
 INITIAL_BASE_HEIGHT_M = flat.INITIAL_BASE_HEIGHT_M
 ACTION_SCALE = flat.ACTION_SCALE
 CALF_KP = 24.0
 CALF_KD = 0.8
 STAIR_GAIT_FREQUENCY_HZ = 2.0  # 仅回放覆盖；先按训练时的约定加载模型。
-# 前进目标速度：平均值 ± 波动幅度；默认范围 0.4～0.6 m/s。
+# 前进目标速度：平均值 ± 波动幅度；默认恒速 0.4 m/s。
 # 平均值是波形中心/完整周期均值，不含前后站立阶段。
 FORWARD_SPEED_MEAN_M_S = 0.4
 FORWARD_SPEED_AMPLITUDE_M_S = 0.0  # 半幅；设为 0 可恢复恒速。
 FORWARD_SPEED_RATE_M_S2 = 0.4  # 线性上升/下降斜率的绝对值。
 FORWARD_SPEED_WAVEFORM = "linear"  # 当前支持 linear（三角波）；后续可扩展 sine。
 STAND_BEFORE_S = 3.0
-FORWARD_S = 10.0
+FORWARD_S = 14.0  # 留出楼梯减速和后脚走出末级的时间。
 STAND_AFTER_S = 6.0
 HEIGHT_PRINT_INTERVAL_S = flat.HEIGHT_PRINT_INTERVAL_S
 IMU_PRINT_INTERVAL_S = flat.IMU_PRINT_INTERVAL_S
 FOOT_FORCE_PRINT_INTERVAL_S = flat.FOOT_FORCE_PRINT_INTERVAL_S
 
-# A wide shared staircase keeps all three lanes at identical geometry.
-# Beyond the last 20 cm tread, extend the landing so walking can continue.
 GROUND_BACK_M = 4.0
 TOP_LANDING_END_X_M = 15.0
 HEIGHT_SAMPLE_RESOLUTION_M = 0.02
@@ -68,7 +71,7 @@ VERTICAL_RESOLUTION_M = 0.005
 
 
 def stair_height_at_x(x):
-    """World ground height: flat up to x=1, then exactly twenty rises."""
+    """等高楼梯诊断用的一维地面高度。"""
     x = np.asarray(x, dtype=np.float64)
     # Tolerance only stabilizes exact tread boundaries in floating point.
     level = np.floor((x - STAIR_START_X_M) / STAIR_DEPTH_M + 1e-9) + 1
@@ -77,12 +80,7 @@ def stair_height_at_x(x):
 
 
 def build_stair_terrain(cfg, num_envs):
-    """Exact horizontal treads and vertical risers, plus a sensing height grid.
-
-    The collision mesh is constructed directly rather than converting a sampled
-    heightfield, so 20 cm treads and vertical 15 cm faces stay exact.
-    Mesh coordinates include border_size for the inherited mesh transform.
-    """
+    """保留摆腿高度测试和策略诊断依赖的等高楼梯。"""
     y_min = -GROUND_BACK_M
     y_max = (num_envs - 1) * ENV_SPACING_M + GROUND_BACK_M
     vertices, triangles = [], []
@@ -128,13 +126,16 @@ def build_stair_terrain(cfg, num_envs):
 class StairPlaybackRobot(LeggedRobot):
     """Playback-only terrain; training environment and reward methods inherited."""
 
+    def _build_terrain(self):
+        return build_stair_terrain(self.cfg.terrain, self.num_envs)
+
     def create_sim(self):
         self.up_axis_idx = 2
         self.sim = self.gym.create_sim(
             self.sim_device_id, self.graphics_device_id,
             self.physics_engine, self.sim_params,
         )
-        self.terrain = build_stair_terrain(self.cfg.terrain, self.num_envs)
+        self.terrain = self._build_terrain()
         self._create_trimesh()
         self._create_envs()
 
@@ -144,6 +145,87 @@ class StairPlaybackRobot(LeggedRobot):
         self.custom_origins = False
         self.env_origins = torch.zeros(self.num_envs, 3, device=self.device)
         self.env_origins[:, 1] = torch.arange(self.num_envs, device=self.device) * ENV_SPACING_M
+
+
+class StairCourseRobot(StairPlaybackRobot):
+    def _build_terrain(self):
+        return course.build_course(self.cfg.terrain, self.num_envs, STAIR_START_X_M,
+                                   ENV_SPACING_M, TOP_LANDING_END_X_M)
+
+    def _process_dof_props(self, props, env_id):
+        if env_id == 0:
+            self.calf_ids = [self.dof_names.index(f"{leg}_calf_joint")
+                             for leg in ("FL", "FR", "RL", "RR")]
+        if ENABLE_VEL_LIMIT:
+            # 基类会缓存此处的上限，并将返回的属性写入 PhysX。
+            props = props.copy()
+            props["velocity"][self.calf_ids] = np.minimum(
+                props["velocity"][self.calf_ids], MAX_JOINT_VEL)
+        return super()._process_dof_props(props, env_id)
+
+    def _init_buffers(self):
+        super()._init_buffers()
+        self.peak_joint_vel = torch.zeros_like(self.dof_vel)
+        self.calf_idx = torch.tensor(self.calf_ids, device=self.device, dtype=torch.long)
+        if ENABLE_VEL_LIMIT:
+            # 基类对小腿只应用 action_scale。15 rad/s × 0.005 s = 0.075 rad。
+            self.max_calf_step = (self.dof_vel_limits[self.calf_idx] * self.sim_params.dt
+                                  / abs(self.cfg.control.action_scale))
+            self.calf_actions = torch.zeros_like(self.actions[:, self.calf_idx])
+
+    def reset_idx(self, env_ids):
+        super().reset_idx(env_ids)
+        self.peak_joint_vel[env_ids] = 0
+        if ENABLE_VEL_LIMIT:
+            # 固定回放以默认关节角起步，即零动作。
+            self.calf_actions[env_ids] = 0
+
+    def _compute_torques(self, actions):
+        # 每个物理步记录上一步的实测速度。保留原始策略输出和仿真状态。
+        torch.maximum(self.peak_joint_vel, self.dof_vel.abs(), out=self.peak_joint_vel)
+        if ENABLE_VEL_LIMIT:
+            delta = actions.index_select(1, self.calf_idx) - self.calf_actions
+            self.calf_actions.add_(delta.clamp(-self.max_calf_step, self.max_calf_step))
+            actions = actions.index_copy(1, self.calf_idx, self.calf_actions)
+        return super()._compute_torques(actions)
+
+    def _foot_shapes(self, env, actor):
+        # 刚体和碰撞形状的编号不同，一个刚体也可能有多个碰撞形状。
+        ranges = self.gym.get_actor_rigid_body_shape_indices(env, actor)
+        for body in self.feet_indices.tolist():
+            span = ranges[body]
+            if not span.count:
+                raise RuntimeError(f"足端刚体 {body} 没有碰撞形状")
+            yield from range(span.start, span.start + span.count)
+
+    def refresh_actor_rigid_shape_props(self, env_ids):
+        super().refresh_actor_rigid_shape_props(env_ids)
+        # 基类在每次重置时恢复全身材料，在它之后只覆盖四足。
+        for i in env_ids.tolist():
+            env, actor = self.envs[i], self.actor_handles[i]
+            props = self.gym.get_actor_rigid_shape_properties(env, actor)
+            for shape in self._foot_shapes(env, actor):
+                props[shape].friction = FOOT_FRICTION
+            self.gym.set_actor_rigid_shape_properties(env, actor, props)
+
+    def verify_playback_properties(self):
+        expected = self.dof_vel_limits.cpu().numpy()
+        for i, (env, actor) in enumerate(zip(self.envs, self.actor_handles)):
+            props = self.gym.get_actor_rigid_shape_properties(env, actor)
+            feet = set(self._foot_shapes(env, actor))
+            other_friction = self.friction_coeffs[i, 0].item()
+            for j, prop in enumerate(props):
+                friction = FOOT_FRICTION if j in feet else other_friction
+                if not np.isclose(prop.friction, friction):
+                    raise RuntimeError(f"通道 {i} 碰撞形状 {j} 摩擦系数回读异常 {prop.friction} != {friction}")
+            velocity = self.gym.get_actor_dof_properties(env, actor)["velocity"]
+            if not np.allclose(velocity, expected):
+                raise RuntimeError(f"通道 {i} 关节速度上限回读异常 {velocity} != {expected}")
+        print(f"回读确认：四足摩擦系数 {FOOT_FRICTION:g}，小腿速度上限 "
+              f"{np.unique(expected[self.calf_ids]).tolist()} rad/s，髋和大腿保留模型上限 "
+              f"{np.unique(np.delete(expected, self.calf_ids)).tolist()} rad/s，"
+              f"小腿额外限速{'开启' if ENABLE_VEL_LIMIT else '关闭'}",
+              flush=True)
 
 
 def configure_stair_env(cfg):
@@ -233,6 +315,10 @@ def load_policies(env, args, train_cfg):
 @torch.no_grad()
 def play(args):
     validate_speed_profile()
+    if not math.isfinite(FOOT_FRICTION) or FOOT_FRICTION < 0:
+        raise ValueError("FOOT_FRICTION 必须是非负有限数")
+    if ENABLE_VEL_LIMIT and (not math.isfinite(MAX_JOINT_VEL) or MAX_JOINT_VEL <= 0):
+        raise ValueError("开启限速时 MAX_JOINT_VEL 必须是正有限数")
     if len(POLICY_SPECS) != 3 or POLICY_SPECS[-1][0] != "latest":
         raise ValueError("Specify three policies, with latest in the last slot")
     if args.rl_device == "cpu":
@@ -242,8 +328,9 @@ def play(args):
     args.load_run = args.checkpoint = None
     cfg, train_cfg = task_registry.get_cfgs("minich")
     configure_stair_env(cfg)
+    cfg.terrain.horizontal_scale = course.SAMPLE_SPACING_M
     task_name = "minich_stairs_playback"
-    task_registry.register(task_name, StairPlaybackRobot, cfg, train_cfg)
+    task_registry.register(task_name, StairCourseRobot, cfg, train_cfg)
     env, _ = task_registry.make_env(name=task_name, args=args, env_cfg=cfg)
     original_specs = flat.POLICY_SPECS
     flat.POLICY_SPECS = POLICY_SPECS  # Shared printers/meters use these labels.
@@ -256,15 +343,18 @@ def play(args):
             env.stair_gait.cfg.stair_gait_frequency = STAIR_GAIT_FREQUENCY_HZ
             print(f"楼梯回放步态频率: {STAIR_GAIT_FREQUENCY_HZ:g} Hz", flush=True)
         flat.reset_to_fixed_state(env)
+        env.verify_playback_properties()
         meter = flat.install_latest_policy_reward_meter(env)
         steps = int(round((STAND_BEFORE_S + FORWARD_S + STAND_AFTER_S) / env.dt))
         height_interval = max(1, int(round(HEIGHT_PRINT_INTERVAL_S / env.dt))) if HEIGHT_PRINT_INTERVAL_S > 0 else None
         imu_interval = max(1, int(round(IMU_PRINT_INTERVAL_S / env.dt))) if IMU_PRINT_INTERVAL_S > 0 else None
         forces = flat.FootContactForcePrinter(env, FOOT_FORCE_PRINT_INTERVAL_S) if FOOT_FORCE_PRINT_INTERVAL_S > 0 else None
         print(
-            f"Stairs viewer: robots=3; first riser x={STAIR_START_X_M:.2f}m; "
-            f"{STAIR_COUNT} steps, rise={STAIR_HEIGHT_M:.2f}m, tread={STAIR_DEPTH_M:.2f}m; "
-            f"top={STAIR_COUNT * STAIR_HEIGHT_M:.2f}m; "
+            f"实物楼梯回放，3 条通道，首阶 x={STAIR_START_X_M:.2f} m，"
+            f"楼梯宽 {course.WIDTH_CM} cm，"
+            f"上楼 {course.UP_COUNT} 级（高 {course.UP_RISE_CM} cm，深 {course.UP_DEPTH_CM} cm），"
+            f"平台长 {course.LANDING_CM} cm，下楼依次降 {course.DOWN_DROPS_CM} cm"
+            f"（深 {course.DOWN_DEPTH_CM} cm）。"
             f"sequence={STAND_BEFORE_S}s stand -> {FORWARD_S}s forward "
             f"-> {STAND_AFTER_S}s stand; "
             f"target waveform={FORWARD_SPEED_WAVEFORM}, "
@@ -300,6 +390,11 @@ def play(args):
                     for spec, (r, p, y) in zip(POLICY_SPECS, angles)), flush=True)
             if forces is not None:
                 forces.sample(env, step, phase)
+        peak = torch.maximum(env.peak_joint_vel, env.dof_vel.abs()).cpu().numpy()
+        for spec, row in zip(POLICY_SPECS, peak):
+            calf = row[env.calf_ids]
+            print(f"{spec[0]} 实测速度绝对峰值（rad/s），小腿按左前、右前、左后、右后排列 "
+                  f"{calf.round(3)}，髋和大腿最大值 {np.delete(row, env.calf_ids).max():.3f}", flush=True)
         meter.print_summary()
     finally:
         flat.POLICY_SPECS = original_specs

@@ -171,3 +171,36 @@ conda run -n gym4 python play.py --task=aliengo
 - 本机显卡为 Ada 架构，原 README 的 PyTorch 1.10+cu113 无法直接用于 GPU pipeline；当前使用 PyTorch 1.13.1+cu117 解决该兼容性问题。
 - 正式训练会占用较多显存和 GPU 计算资源。首次运行建议保留 `--headless`，并先用较小的 `--num_envs` 和 `--max_iterations` 验证。
 - 配置过程中 VS Code/Python 工具创建了工作区下的 `.venv/` 未跟踪目录；它不是训练环境，也未用于本次训练。
+
+## 9. Mini Cheetah 的 MuJoCo 楼梯回放
+
+在仓库根目录运行。脚本使用本机 `gym4` 解释器，物理计算和策略推理都在 CPU 上执行。默认打开跟随窗口，一轮 23 秒，关闭窗口可提前结束。
+
+```bash
+cd /home/xjtx/rl/HIMLoco
+play=./legged_gym/legged_gym/scripts/play_minich_mujoco.py
+"$play"                                      # 实物组合楼梯
+"$play" --scene up --height 0.08              # 单独上楼
+"$play" --scene down --height 0.12            # 单独下楼
+"$play" --scene flat --speed 0.4              # 平地对照
+```
+
+默认加载 `legged_gym/logs/rough_minich/*/model_*.pt` 中修改时间最新的检查点，启动时打印实际路径。仅使用可信的本地 PyTorch 文件。支持单帧 45 维、6 帧历史、12 个动作的 HIM 模型。复现指定策略并新建轨迹文件可运行以下命令。
+
+```bash
+"$play" --scene course --headless --csv course.csv \
+  --checkpoint legged_gym/logs/rough_minich/Dec11_16-43-23_smoke_minich_resume_2000/model_2200.pt
+```
+
+- `course` 复用同目录的 `minich_stair_course.py`。宽 80 cm，上 8 级（高 8 cm、深 15 cm），平台长 80 cm，下楼先降 4 cm、再降 5 次 12 cm，踏深 20 cm。脚本提示机身中心越过侧边的时刻，不判定四足是否全部在道内。
+- `up` 和 `down` 的楼梯宽 4 m，默认 `--height 0.08 --depth 0.20 --count 8`。高度和踏深用米，下楼时填写正的阶高。首阶在前方 0.5 m。
+- 默认先站 3 秒、以 `--speed 0.4` m/s 前进 `--duration 14` 秒、再站 6 秒。慢速或长楼梯可增大前进时长。`--headless` 关闭窗口，`--csv` 以 50 Hz 保存时间、前向指令、世界系机身位置和四元数（w、x、y、z），文件已存在时拒绝覆盖。
+- 每 20 ms 推理一次，每 5 ms 更新一次关节比例微分力矩并按模型限幅。默认 `--foot-friction 2.0`。MuJoCo 的接触求解和关节速度约束与 PhysX 有差异。导入时按训练密度计算躯干碰撞盒质量，并对基座及四条大腿使用自动惯量平衡，详见 [惯量审查](legged_gym/resources/robots/mini_cheetah/INERTIAL_AUDIT.md)。原始模型不变。
+
+本机已装好依赖。如需在已有相同 `gym4` 包的机器上重建，仅在项目目录安装以下补充包。脚本自动读取该目录，无需激活 `.venv`。
+
+```bash
+/opt/miniconda3/envs/gym4/bin/python -m pip install --target .venv/mujoco-py38 \
+  --only-binary=:all: --no-deps mujoco==3.2.3 glfw==2.8.0 PyOpenGL==3.1.7 etils==1.3.0 fsspec==2024.6.1
+/opt/miniconda3/envs/gym4/bin/python legged_gym/legged_gym/tests/test_minich_mujoco.py
+```
